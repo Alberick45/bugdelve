@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Debug Depths</title>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/examples/jsm/" } }
+  </script>
+</head>
+<body>
+  <canvas id="game"></canvas>
+
+  <div id="hud" class="hidden">
+    <div class="hud-box" id="hud-level"></div>
+    <div class="hud-box" id="hud-progress"></div>
+    <div class="hud-box" id="hud-clues"></div>
+  </div>
+  <div id="board" class="hidden"><div class="bd-title">THE RACE</div><div id="bd-rows"></div></div>
+  <div id="crosshair" class="hidden"></div>
+  <div id="prompt" class="hidden"></div>
+  <div id="plates"></div>
+  <div id="toasts"></div>
+  <div id="pystatus">Python: summoning…</div>
+  <div id="fade"></div>
+  <div id="levelcard" class="hidden"><div class="lc-sub" id="lc-sub"></div><div class="lc-name" id="lc-name"></div><div class="lc-intro" id="lc-intro"></div></div>
+  <div id="countdown" class="hidden"><div class="cd-label">The gate opens in</div><div id="cd-num">10</div><div class="cd-sub">Get ready. Everyone enters the same floor.</div></div>
+
+  <div id="pause" class="overlay hidden">
+    <div class="panel small">
+      <h2>Paused</h2>
+      <p>Click to return.</p>
+      <p class="keys"><b>W A S D</b> move &nbsp; <b>Mouse</b> look &nbsp; <b>Shift</b> sprint &nbsp; <b>E</b> interact &nbsp; <b>Esc</b> release mouse</p>
+      <div class="menu"><button id="btn-pause-leave">Leave dungeon</button></div>
+    </div>
+  </div>
+
+  <!-- ───────── main menu / dungeon browser ───────── -->
+  <div id="menu" class="overlay">
+    <div class="menu-wrap">
+      <section class="menu-left">
+        <div class="logo sm">DEBUG<span>DEPTHS</span></div>
+        <p class="tag">Race your friends down the dungeon. Fix the bugs. Reach the bottom first.</p>
+        <label for="in-name">Your name</label>
+        <input id="in-name" maxlength="16" placeholder="Coder" autocomplete="off" />
+        <label>Cloak colour</label>
+        <div id="swatches"></div>
+        <button id="btn-create" class="primary" disabled>Create Dungeon</button>
+        <div class="solo">
+          <button id="btn-solo">Solo practice (5 floors)</button>
+          <div id="levelselect"></div>
+        </div>
+        <div id="net-status" class="net">Connecting…</div>
+        <p class="keys"><b>W A S D</b> move &nbsp; <b>Mouse</b> look &nbsp; <b>E</b> interact &nbsp; <b>Ctrl+Enter</b> run code</p>
+      </section>
+      <section class="menu-right">
+        <div class="rooms-head"><h2>Dungeons</h2><span class="live">● LIVE</span></div>
+        <div id="room-list"></div>
+        <div id="join-box" class="hidden">
+          <div id="join-title"></div>
+          <div class="join-row"><input id="in-code" maxlength="5" placeholder="CODE" autocomplete="off" /><button id="btn-join" class="primary">Enter</button></div>
+          <div id="join-err" class="err"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="create-modal" class="overlay hidden">
+    <div class="panel small form">
+      <h2>Create a Dungeon</h2>
+      <label for="in-dname">Dungeon name</label>
+      <input id="in-dname" maxlength="24" placeholder="e.g. Friday Night Bugs" autocomplete="off" />
+      <label for="in-floors">Floors: <b id="floors-val">7</b></label>
+      <input id="in-floors" type="range" min="5" max="10" value="7" />
+      <div class="hint">More floors = longer race (levels 6-10 add lists, exceptions, classes, generators and classic algorithms).</div>
+      <div id="create-err" class="err"></div>
+      <div class="row"><button id="btn-create-go" class="primary">Create</button><button id="btn-create-cancel">Cancel</button></div>
+    </div>
+  </div>
+
+  <!-- ───────── waiting room panel ───────── -->
+  <aside id="lobby-panel" class="hidden">
+    <div class="lp-head">
+      <div class="lp-name" id="lp-name"></div>
+      <div class="lp-sub" id="lp-sub"></div>
+    </div>
+    <div class="lp-code"><span>CODE</span><b id="lp-code"></b><button id="btn-copy">Copy</button></div>
+    <h3>Adventurers <span id="lp-count"></span></h3>
+    <div id="lp-players"></div>
+    <h3>Chat</h3>
+    <div id="chat-log"></div>
+    <input id="chat-in" maxlength="120" placeholder="Press Enter to chat" autocomplete="off" />
+    <div class="lp-actions">
+      <button id="btn-play" class="primary">Play</button>
+      <button id="btn-cancel" class="hidden">Cancel</button>
+      <button id="btn-leave">Leave</button>
+    </div>
+    <div class="lp-hint" id="lp-hint">Click the room to walk around. Esc frees the mouse.</div>
+  </aside>
+
+  <!-- ───────── results ───────── -->
+  <div id="results" class="overlay hidden">
+    <div class="panel results">
+      <div class="logo sm" id="res-title">FINISHED</div>
+      <p class="tag" id="res-sub"></p>
+      <div id="res-rows"></div>
+      <div class="menu"><button id="btn-res-leave" class="primary">Back to dungeons</button></div>
+    </div>
+  </div>
+
+  <div id="victory" class="overlay hidden">
+    <div class="panel">
+      <div class="logo">YOU <span>DEBUGGED</span> THE DEPTHS</div>
+      <p class="tag" id="vic-stats"></p>
+      <div class="menu"><button id="btn-again" class="primary">Back to menu</button></div>
+    </div>
+  </div>
+
+  <div id="editor" class="hidden">
+    <div class="ed-head">
+      <div><h2 id="ed-title"></h2><div id="ed-sub" class="sub"></div></div>
+      <button id="ed-close" title="Esc">Close (Esc)</button>
+    </div>
+    <div class="ed-body">
+      <aside class="ed-side">
+        <p id="ed-story" class="story"></p>
+        <h3>Mission</h3>
+        <p id="ed-task"></p>
+        <div id="ed-fog" class="fog hidden">FOG: the tests are hidden. Debug with <code>print()</code>.</div>
+        <div id="ed-heads" class="heads hidden"></div>
+        <h3>Tests</h3>
+        <div id="ed-tests"></div>
+        <div id="ed-hintbox" class="hintbox hidden"></div>
+      </aside>
+      <section class="ed-main">
+        <div class="code-wrap">
+          <div id="gutter"></div>
+          <div class="code-area">
+            <div id="errline"></div>
+            <pre id="hl" aria-hidden="true"></pre>
+            <textarea id="code" spellcheck="false" autocomplete="off" autocapitalize="off"></textarea>
+          </div>
+        </div>
+        <div class="ed-actions">
+          <button id="ed-run" class="primary">Run &amp; Test (Ctrl+Enter)</button>
+          <button id="ed-reset">Reset</button>
+          <button id="ed-hint">Hint (clue)</button>
+          <span id="ed-status" class="status"></span>
+        </div>
+        <pre id="ed-console"></pre>
+      </section>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

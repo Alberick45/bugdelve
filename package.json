@@ -1,0 +1,14 @@
+{
+  "name": "debug-depths",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "validate": "node tools/validate.mjs",
+    "test:mp": "node tools/mp-test.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  }
+}
