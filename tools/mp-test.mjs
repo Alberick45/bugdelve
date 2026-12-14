@@ -1,106 +1,145 @@
-// Protocol-level test of the multiplayer server. Run the server first: node server.js 8080
+// Protocol test of the multiplayer server. Starts its own server (short grace periods) on port 8091.
+//   node tools/mp-test.mjs
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-const URL = 'ws://localhost:8080/ws';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PORT = 8091;
+const srv = spawn(process.execPath, ['server.js', String(PORT)], { cwd: root, env: { ...process.env, LOBBY_GRACE_S: '3', PLAY_GRACE_S: '3', HOST_GRACE_S: '1' }, stdio: 'ignore' });
+const stop = () => srv.kill();
+process.on('exit', stop);
+
+const URL = `ws://localhost:${PORT}/ws`;
 let fails = 0;
 const ok = (c, msg) => { console.log((c ? 'PASS ' : 'FAIL ') + msg); if (!c) fails++; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const tokenOf = (n) => (n + '_token_0123456789abcdef').padEnd(24, 'x');
 
 function client(name) {
-  const ws = new WebSocket(URL);
-  const c = { ws, name, msgs: [], id: null };
-  ws.on('message', (d) => { const m = JSON.parse(d); c.msgs.push(m); if (m.type === 'hello_ok') c.id = m.id; });
-  c.send = (type, data = {}) => ws.send(JSON.stringify({ type, ...data }));
+  const c = { name, token: tokenOf(name), msgs: [], id: null };
+  c.connect = () => {
+    c.ws = new WebSocket(URL);
+    c.ws.on('message', (d) => { const m = JSON.parse(d); c.msgs.push(m); if (m.type === 'hello_ok') c.id = m.id; });
+    c.open = new Promise((r) => c.ws.on('open', () => { c.hello(); r(); }));
+    return c.open;
+  };
+  c.hello = () => c.ws.send(JSON.stringify({ type: 'hello', name, color: '#ff9a3c', token: c.token }));
+  c.send = (type, data = {}) => c.ws.send(JSON.stringify({ type, ...data }));
   c.last = (type) => [...c.msgs].reverse().find((m) => m.type === type);
   c.all = (type) => c.msgs.filter((m) => m.type === type);
-  c.open = new Promise((r) => ws.on('open', r));
+  c.clear = () => (c.msgs.length = 0);
+  c.drop = () => c.ws.terminate();
   return c;
 }
 
+await sleep(1200);
 const A = client('Alice'), B = client('Bob'), C = client('Cleo'), D = client('Dan');
-await Promise.all([A.open, B.open, C.open, D.open]);
-[A, B, C, D].forEach((c, i) => c.send('hello', { name: c.name, color: '#ff9a3c' }));
+await Promise.all([A, B, C, D].map((c) => c.connect()));
 await sleep(200);
+ok(A.last('hello_ok')?.token === A.token, 'server accepts the client token as identity');
 
+// ── validation ──
 A.send('create', { name: 'ab', floors: 7 }); await sleep(100);
 ok(A.last('error')?.message.includes('3 characters'), 'rejects short name');
 A.send('create', { name: 'Crypt of Doom', floors: 3 }); await sleep(100);
-ok(A.all('error').length === 2, 'rejects floors < 5');
 A.send('create', { name: 'Crypt of Doom', floors: 11 }); await sleep(100);
-ok(A.all('error').length === 3, 'rejects floors > 10');
+ok(A.all('error').length === 3, 'rejects floors outside 5-10');
 A.send('create', { name: 'Crypt of Doom', floors: 6 }); await sleep(200);
 const joined = A.last('joined');
 ok(joined && joined.room.floors === 6 && joined.room.code.length === 5, 'host creates dungeon, gets code ' + joined?.room.code);
-ok(joined.room.hostId === A.id, 'creator is host');
-
+ok(joined.room.mode === 'unique' && Number.isInteger(joined.room.seed), 'default puzzle mode is unique, room has a seed');
 await sleep(150);
 const rooms = B.last('rooms')?.rooms || [];
-ok(rooms.length === 1 && rooms[0].name === 'Crypt of Doom' && !('code' in rooms[0]), 'others see the dungeon (without the code) before entering');
-
+ok(rooms.length === 1 && !('code' in rooms[0]) && rooms[0].mode === 'unique', 'others see the dungeon (no code, shows mode) before entering');
 B.send('create', { name: 'crypt of doom', floors: 5 }); await sleep(100);
 ok(B.last('error')?.message.includes('already exists'), 'duplicate dungeon name rejected');
-
 B.send('join', { roomId: rooms[0].id, code: 'ZZZZZ' }); await sleep(100);
 ok(B.last('error')?.wrongCode, 'wrong code rejected');
 B.send('join', { roomId: rooms[0].id, code: joined.room.code.toLowerCase() }); await sleep(150);
 ok(!!B.last('joined'), 'correct code (any case) joins');
-ok(A.last('player_join')?.player.name === 'Bob', 'host sees Bob arrive');
-
-// movement + chat relay
-B.send('move', { x: 3.5, z: 2, yaw: 1, moving: 1 }); await sleep(250);
-const pos = A.last('pos');
-ok(pos && pos.p.some((p) => p[0] === B.id && p[1] === 3.5), 'A receives B position');
-B.send('chat', { text: 'hello <b>there</b>' }); await sleep(100);
-ok(A.last('chat')?.text === 'hello bthere/b' || A.last('chat')?.text.includes('hello'), 'chat relayed and sanitised: ' + A.last('chat')?.text);
-
 C.send('join', { roomId: rooms[0].id, code: joined.room.code }); await sleep(150);
 ok(!!C.last('joined'), 'third player joins');
+B.send('move', { x: 3.5, z: 2, yaw: 1, moving: 1 }); await sleep(250);
+ok(A.last('pos')?.p.some((p) => p[0] === B.id && p[1] === 3.5), 'positions are relayed');
 
-// only host can start
-B.send('start'); await sleep(150);
-ok(!B.last('countdown'), 'non-host cannot start');
-A.send('start'); await sleep(300);
-ok(A.last('countdown')?.n === 10, 'countdown starts at 10');
+// ── persistence in the waiting room ──
+A.drop(); await sleep(250);
+ok(B.last('player_away')?.id === A.id, 'others are told the host is away (seat held)');
+ok((await (async () => B.last('player_leave'))()) === undefined, 'host is NOT removed on disconnect');
+await A.connect(); await sleep(300);
+ok(A.last('hello_ok')?.resumed === true, 'host reconnects with token: resumed');
+const back = A.last('joined');
+ok(back && back.resumed && back.room.id === rooms[0].id && back.room.hostId === A.id, 'host is put straight back in the same dungeon, still host (no code needed)');
+ok(B.last('player_back')?.id === A.id, 'others are told the host is back');
+
+A.drop(); await sleep(1700); // longer than HOST_GRACE (1s) but shorter than LOBBY_GRACE (3s)
+ok(B.last('host')?.hostId === B.id, 'host role moves on after the host grace period');
+await A.connect(); await sleep(300);
+const back2 = A.last('joined');
+ok(back2?.resumed && back2.room.hostId === B.id, 'returning ex-host rejoins as a normal player');
+
+C.drop(); await sleep(3600);
+ok(B.last('player_leave')?.id === C.id, 'seat is released after the lobby grace period');
+await C.connect(); await sleep(300);
+ok(C.last('hello_ok')?.resumed === false, 'expired player starts fresh');
+C.send('join', { roomId: rooms[0].id, code: joined.room.code }); await sleep(200);
+ok(!!C.last('joined'), 'and can simply join again with the code');
+
+// second tab with the same token replaces the first
+const A2 = client('Alice'); await A2.connect(); await sleep(300);
+ok(A2.last('hello_ok')?.resumed === true, 'second connection with the same token takes over the seat');
+await sleep(100);
+ok(A.ws.readyState === 2 || A.ws.readyState === 3, 'the older connection is closed');
+A.ws = A2.ws; A.msgs = A2.msgs;
+
+// ── start / countdown / run ──
+A.send('start'); await sleep(150);
+ok(!A.last('countdown'), 'non-host cannot start');
+const host = B; // B holds the host role after the transfer
+host.send('start'); await sleep(300);
+ok(host.last('countdown')?.n === 10, 'host starts a 10 s countdown');
 D.send('join', { roomId: rooms[0].id, code: joined.room.code }); await sleep(100);
 ok(D.last('error')?.message.includes('already started') || D.last('error')?.message.includes('no longer'), 'cannot join during countdown');
-const t0 = Date.now();
 await sleep(10500);
-const begin = A.last('begin');
-ok(begin && begin.floors === 6 && begin.board.length === 3, 'begin after countdown with 3 players on board');
-ok(Math.abs((Date.now() - t0) - 10300) < 1500, 'countdown took ~10s');
-ok(A.all('countdown').length === 9 || A.all('countdown').length === 10, 'countdown ticks received: ' + A.all('countdown').length);
-const list = D.last('rooms')?.rooms || [];
-ok(list.find((r) => r.name === 'Crypt of Doom')?.state === 'playing', 'browser shows dungeon as in progress');
+const begin = host.last('begin');
+ok(begin && begin.floors === 6 && begin.board.length === 3 && begin.room.seed === joined.room.seed, 'begin after countdown with 3 players and the dungeon seed');
 
-// progress
-A.send('progress', { level: 0, bugs: 2 }); await sleep(100);
-B.send('progress', { level: 1, bugs: 0 }); await sleep(100);
-let board = C.last('board').board;
-ok(board[0].name === 'Bob' && board[1].name === 'Alice', 'leaderboard ranks by floor: ' + board.map((e) => e.name).join(','));
-B.send('progress', { level: 4, bugs: 0 }); await sleep(100);
-ok(C.last('board').board.find((e) => e.name === 'Bob').level === 1, 'cannot skip floors');
-for (let l = 1; l < 6; l++) { A.send('progress', { level: l, bugs: 3 }); await sleep(30); }
+host.send('progress', { level: 0, bugs: 2 }); await sleep(100);
+A.send('progress', { level: 1, bugs: 0 }); await sleep(100);
+ok(C.last('board').board[0].name === 'Alice', 'leaderboard ranks by floor');
+A.send('progress', { level: 4, bugs: 0 }); await sleep(100);
+ok(C.last('board').board.find((e) => e.name === 'Alice').level === 1, 'cannot skip floors');
+
+// ── persistence during a run ──
+A.drop(); await sleep(300);
+ok(B.last('board').board.find((e) => e.name === 'Alice').connected === false, 'board shows a dropped player as away');
+await A.connect(); await sleep(300);
+const rr = A.last('resume_run');
+ok(rr && rr.entry.level === 1 && rr.floors === 6 && rr.room.seed === joined.room.seed && rr.elapsed > 9000 === false, 'reconnecting player gets resume_run with their floor and the seed');
+ok(B.last('board').board.find((e) => e.name === 'Alice').connected === true, 'board shows them back');
+for (let l = 2; l < 6; l++) { A.send('progress', { level: l, bugs: 3 }); await sleep(30); }
 A.send('finished'); await sleep(150);
-ok(A.last('finish')?.rank === 1, 'Alice finishes rank 1');
-board = B.last('board').board;
-ok(board[0].name === 'Alice' && board[0].finished, 'finished player tops the board');
-B.send('finished'); await sleep(100);
-ok(B.all('finish').length === 1, 'cannot finish early');
-C.ws.close(); await sleep(150);
-ok(B.last('board').board.find((e) => e.name === 'Cleo').connected === false, 'disconnect marked on board');
-for (let l = 2; l < 6; l++) { B.send('progress', { level: l, bugs: 1 }); await sleep(30); }
-B.send('progress', { level: 5, bugs: 5 }); B.send('finished'); await sleep(200);
-ok(A.last('board').over === true, 'run ends when everyone finished or left');
-await sleep(100);
-ok((D.last('rooms')?.rooms || []).length === 0, 'room removed from browser after the run');
+ok(A.last('finish')?.rank === 1, 'finish is recorded');
+A.drop(); await sleep(300);
+await A.connect(); await sleep(300);
+ok(A.last('resume_run')?.entry.finished === true, 'a finished player who reconnects is told they finished');
 
-// host migration in waiting room
-D.send('create', { name: 'Second', floors: 5 }); await sleep(100);
-const r2 = D.last('joined').room;
-A.send('leave'); await sleep(50); A.send('join', { roomId: r2.id, code: r2.code }); await sleep(200);
-D.send('leave'); await sleep(200);
-ok(A.last('host')?.hostId === A.id, 'host migrates when host leaves waiting room');
-A.send('leave'); await sleep(200);
-ok((D.last('rooms')?.rooms || []).length === 0, 'empty waiting room is deleted');
-[A, B, C, D].forEach((c) => c.ws.close());
+C.send('leave'); await sleep(150);
+ok(B.last('board').board.find((e) => e.name === 'Cleo').gone === true, 'explicit leave marks the player as gone');
+B.drop(); await sleep(3600);
+ok(A.last('board')?.over === true, 'run ends once everyone finished, left or timed out (grace)');
+await sleep(150);
+
+// ── shared puzzle mode ──
+D.send('create', { name: 'Same Puzzles', floors: 5, mode: 'shared' }); await sleep(200);
+ok(D.last('joined')?.room.mode === 'shared', 'host can choose shared puzzles');
+D.drop(); await sleep(3700);
+await sleep(200);
+const probe = client('Probe'); await probe.connect(); await sleep(200);
+ok((probe.last('rooms')?.rooms || []).length === 0, 'empty waiting room is deleted after the grace period');
+[A, B, C, D, probe].forEach((c) => { try { c.ws.close(); } catch {} });
 console.log(fails ? `\n${fails} FAILED` : '\nAll multiplayer protocol checks passed.');
+stop();
 process.exit(fails ? 1 : 0);

@@ -285,7 +285,18 @@ export class Lobby {
     el.innerHTML = '<div class="bubble"></div><div class="nm"></div>';
     el.querySelector('.nm').textContent = p.name;
     this.platesEl.appendChild(el);
-    this.players.set(p.id, { id: p.id, name: p.name, color: p.color, avatar, el, x: p.x, z: p.z, yaw: p.yaw, tx: p.x, tz: p.z, tyaw: p.yaw, moving: false, bubbleT: 0 });
+    this.players.set(p.id, { id: p.id, name: p.name, color: p.color, avatar, el, x: p.x, z: p.z, yaw: p.yaw, tx: p.x, tz: p.z, tyaw: p.yaw, moving: false, bubbleT: 0, away: false });
+    if (p.away) this.setAway(p.id, true);
+  }
+
+  /** A player lost their connection: their avatar stays (their seat is held) but is shown as away. */
+  setAway(id, away) {
+    const p = this.players.get(id);
+    if (!p) return;
+    p.away = away;
+    p.el.classList.toggle('away', away);
+    p.el.querySelector('.nm').textContent = p.name + (away ? ' (away)' : '');
+    p.avatar.group.traverse((o) => { if (o.material && !o.material.isSpriteMaterial && o.material.color && o.isMesh) { o.material.transparent = away; o.material.opacity = away ? 0.45 : 1; } });
   }
 
   removePlayer(id) {

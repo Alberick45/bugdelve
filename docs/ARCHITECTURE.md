@@ -29,7 +29,9 @@ framework or image asset; all 3D content and textures are generated in code.
 | `js/net.js` | WebSocket client with auto-reconnect and `on(type, fn)` handlers; URL from `config.js` / `?ws=` |
 | `js/touch.js` | Joystick + look zone + buttons, `isTouch`, visual-viewport tracking (`--vvh`, `--vvt`, body classes) |
 | `js/config.js` | `WS_URL` override for split hosting |
-| `js/levels*.js` | All content: code, tests, clues, boss groups, themes |
+| `js/levels*.js` | The 10 hand-written floors (also part of the random pool) |
+| `js/gen.js`, `js/bank*.js`, `js/bank_util.js` | **Dungeon generator**: seeded RNG, puzzle bank (61 entries / 176 combinations), floor assembly, layout/theme randomisation |
+| `js/audio.js` | Web Audio synth: sound effects and generative per-floor / menu / lobby music, mute state |
 
 ## State machine (`game.mode`)
 
@@ -93,3 +95,13 @@ Only `index.html`, `style.css`, `js/` and `vendor/` are served; `tools/`, `serve
   A determined cheater can still fake a finish. For competitive use, run the test harness on the server.
 - Rooms are in memory: restarts end all runs; run a single instance.
 - Test expectations ship to the browser (they are part of the game).
+## Generation, persistence and tap picking (added later)
+- **Generation:** clients (not the server) build the dungeon: `buildDungeon({seed, floors})`. Same seed = same dungeon, so
+  `shared` rooms only need to agree on one integer. The server never sees puzzles.
+- **Sessions:** the server keeps `players: Map<token, player>`; sockets are just attachments. See PROTOCOL.md "Persistence".
+- **Client resume:** `main.js` handles `joined{resumed}` and `resume_run`, restores floor state from the `bugdelve.run`
+  snapshot (`restoreFloor`), queues offline messages (`sendRel` / `flushOutbox`) and shows a reconnect banner.
+- **Tap picking:** monsters, clues and the portal each carry an invisible sphere (`hit`); `tapAt()` raycasts through the tap
+  point, and `stepAutoWalk()` walks the player into range before interacting.
+- **Audio:** one `AudioContext`, a music scheduler (eighth-note look-ahead) per theme, and effect recipes; unlocked by the
+  first pointer/key event.

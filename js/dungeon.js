@@ -68,15 +68,16 @@ class Particles {
 
 const textureCache = new Map();
 function getTextures(level, renderer) {
-  if (textureCache.has(level.id)) return textureCache.get(level.id);
   const th = level.theme;
-  const seed = level.id * 11;
+  const key = `${level.id}:${level.texSeed || 0}:${th.wall}:${th.floor}`;
+  if (textureCache.has(key)) return textureCache.get(key);
+  const seed = level.texSeed || level.id * 11;
   const t = {
     wall: makeSurface({ kind: 'brick', base: th.wall, seed, cols: 4, rows: 8, renderer }),
     floor: makeSurface({ kind: 'flag', base: th.floor, seed: seed + 1, cols: 3, rows: 3, bump: 3, renderer }),
     ceil: makeSurface({ kind: 'rock', base: th.wall.map((v) => v * 0.55), seed: seed + 2, bump: 4, renderer }),
   };
-  textureCache.set(level.id, t);
+  textureCache.set(key, t);
   return t;
 }
 
@@ -123,6 +124,11 @@ export function swirlTexture(color) {
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
+}
+
+export function clearTextureCache() {
+  textureCache.forEach((t) => Object.values(t).forEach((s) => { s.map.dispose(); s.normalMap.dispose(); }));
+  textureCache.clear();
 }
 
 export function buildLevel(level, renderer) {
@@ -207,7 +213,7 @@ export function buildLevel(level, renderer) {
     root.add(g);
     obstacles.push({ x, z, r: r * 1.5 });
   };
-  [0, -8, -16, -24, -32].forEach((z) => { addPillar(-4.3, z, HALL.h); addPillar(4.3, z, HALL.h); });
+  (level.layout?.pillarZ || [0, -8, -16, -24, -32]).forEach((z) => { addPillar(-4.3, z, HALL.h); addPillar(4.3, z, HALL.h); });
   [-4, -12, -20, -28].forEach((z) => {
     const beam = new THREE.Mesh(new THREE.BoxGeometry(hw, 0.55, 0.7), pillarMat);
     beam.position.set(0, HALL.h - 0.28, z);
@@ -259,7 +265,7 @@ export function buildLevel(level, renderer) {
     lights.push(light);
     flickers.push({ light, spr, core, base: intensity, phase: Math.random() * 10 });
   };
-  const hallTorches = [[-1, 3], [1, -5], [-1, -13], [1, -21], [-1, -29], [1, -32]];
+  const hallTorches = level.layout?.torchZ || [[-1, 3], [1, -5], [-1, -13], [1, -21], [-1, -29], [1, -32]];
   hallTorches.forEach(([s, z]) => addTorch(s * 5.85, 2.7, z, s < 0 ? 0 : Math.PI, 28, 15));
   addTorch(-2.45, 2.7, -36, 0, 22, 11); addTorch(2.45, 2.7, -36, Math.PI, 22, 11);
   [[-10.85, -42, 0], [10.85, -42, Math.PI], [-10.85, -52, 0], [10.85, -52, Math.PI], [-10.85, -60, 0], [10.85, -60, Math.PI]].forEach(([x, z, r]) =>
@@ -267,9 +273,10 @@ export function buildLevel(level, renderer) {
 
   // ── Floor details: rubble, glowing rune circles, lava channels ──
   const rubbleMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...th.wall.map((v) => (v / 255) * 0.55)), roughness: 1, flatShading: true });
-  for (let i = 0; i < 60; i++) {
+  const rubbleN = level.layout?.rubble || 60;
+  for (let i = 0; i < rubbleN; i++) {
     const r = new THREE.Mesh(new THREE.DodecahedronGeometry(rand(0.06, 0.22), 0), rubbleMat);
-    const inRoom = i > 38;
+    const inRoom = i > rubbleN * 0.65;
     r.position.set(inRoom ? rand(-10, 10) : rand(-5.5, 5.5), 0.05, inRoom ? rand(-63, -39) : rand(-33, 7));
     r.rotation.set(rand(0, 3), rand(0, 3), rand(0, 3));
     r.castShadow = r.receiveShadow = true;
@@ -305,7 +312,11 @@ export function buildLevel(level, renderer) {
     const ring = addRing(def.pos[0], def.pos[1], def.glow, isBoss ? 3.1 : 1.1);
     const obs = { x: def.pos[0], z: def.pos[1], r: isBoss ? 3.0 : 0.95 };
     obstacles.push(obs);
-    const mo = { def, isBoss, model, ring, obs, alive: true, dying: 0, height: isBoss ? 5.2 : 1.9, fixedHeads: new Set() };
+    // invisible, generous tap/click target (thin legs are hard to hit)
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(isBoss ? 3.0 : 1.0, 10, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    hit.position.set(0, isBoss ? 2.4 : 0.8, 0);
+    model.group.add(hit);
+    const mo = { def, isBoss, model, ring, obs, hit, alive: true, dying: 0, height: isBoss ? 5.2 : 1.9, fixedHeads: new Set() };
     monsters.push(mo);
     return mo;
   };
@@ -333,9 +344,12 @@ export function buildLevel(level, renderer) {
     const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, color: 0xffd36a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.8 }));
     spr.scale.set(1.2, 1.2, 1); spr.position.y = 1.35;
     g.add(spr);
+    const hit = new THREE.Mesh(new THREE.SphereGeometry(0.9, 8, 6), new THREE.MeshBasicMaterial({ visible: false }));
+    hit.position.y = 1.2;
+    g.add(hit);
     root.add(g);
     obstacles.push({ x: def.pos[0], z: def.pos[1], r: 0.5 });
-    return { def, group: g, scroll, spr, taken: false, phase: Math.random() * 6 };
+    return { def, group: g, scroll, spr, hit, taken: false, phase: Math.random() * 6 };
   });
 
   // ── Boss-room centrepiece & portal ──
@@ -349,6 +363,9 @@ export function buildLevel(level, renderer) {
   const pLight = new THREE.PointLight(th.accent, 0, 16, 1.6);
   pLight.position.set(0, 2.1, 1);
   portal.add(frame, disc, pLight);
+  const portalHit = new THREE.Mesh(new THREE.SphereGeometry(2.4, 10, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  portalHit.position.y = 2;
+  portal.add(portalHit);
   portal.visible = false;
   root.add(portal);
   // steps leading to portal
@@ -395,7 +412,7 @@ export function buildLevel(level, renderer) {
 
   const api = {
     root, monsters, clues, boss: bossMo, particles, lights, state, canStand, obstacles,
-    spawn: SPAWN, portalPos: PORTAL_POS,
+    spawn: SPAWN, portalPos: PORTAL_POS, portalHit,
     updateSign(done, total) { setSign(`BUGS ${done}/${total}`, done >= total ? '#6bff8a' : '#ff5050'); },
     openGate() {
       state.gateOpen = true;

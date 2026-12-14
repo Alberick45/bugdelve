@@ -102,6 +102,30 @@ results screen, which keeps updating until everyone has finished or left. **Back
 - Leaving mid-race marks you as "left" on the board; if everyone finished or left the run ends and the dungeon closes.
 - Floors cannot be skipped; progress is reported by each client (see Known limits in the README).
 
+## Tap straight on things (phones)
+You do not need the TAP button: **tap a creature, scroll or portal in the 3D view**. If it is close you interact right
+away; if it is far, your character walks to it first and then opens it (touch the joystick to cancel).
+
+## Sound and music
+Everything is synthesised, no audio files. Each floor gets its own generated music (key, mode and tempo come from the
+dungeon seed and floor number; it intensifies in the boss room), the menu and the waiting room have their own themes, and
+there are effects for footsteps, clues, tests passing/failing, slaying, boss heads, the gate, portals, countdown, chat and
+finishing. The **SOUND** button (bottom-left) cycles *Sound on / SFX only / Muted* and is remembered. Browsers only allow
+audio after your first click or tap.
+
+## Reconnecting (no more "needs a code to re-enter")
+Closing the tab, reloading, a locked phone or a Wi-Fi drop does **not** remove you. Your browser keeps a secret token and the
+server holds your seat: 5 minutes in a waiting room, 15 minutes during a race. When you come back you land in the same
+dungeon (waiting room or the exact floor, with slain bugs, fixed boss heads, clues and your code restored). If the host is
+away for more than 45 seconds the host role passes to another player; they come back as a normal player. While offline a red
+banner shows and you can keep playing; your progress is sent when the connection returns. If the *server* restarts, dungeons
+are lost and you return to the menu.
+
+## Every dungeon is different
+Puzzles, creatures, floor layouts and colours are generated per run. When creating a dungeon the host chooses
+**Unique per player** (default: everyone gets different puzzles of the same difficulty, so answers cannot be copied) or
+**Same for everyone** (identical puzzles: a pure speed race).
+
 ## Tips
 - Read the mission twice: most bugs are one character (`<` vs `<=`, `range(1, n)`, a missing `()`).
 - Run early, run often. The test list tells you which case fails and what it got.

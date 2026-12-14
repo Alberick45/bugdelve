@@ -17,8 +17,14 @@ code, and race friends 5 to 10 floors down. Works in the browser, on phones too.
 ## Features
 - **Fix-the-bug combat.** Small bugs have one defect; bosses have 3 to 5 (one glowing head per bug).
 - **Fog monsters** hide their tests, so you must debug with `print()`.
-- **10 floors** of progressively harder Python: loops, dicts, ciphers, classes, recursion, slicing, exceptions,
-  inheritance, generators/decorators and classic algorithms.
+- **Every dungeon is different.** Puzzles, creatures, floor layouts and colours are generated per run from a bank of 61
+  puzzle entries (176 name/variant combinations) plus 10 hand-written floors. In multiplayer the host picks *unique puzzles
+  per player* (nobody can copy answers) or *the same puzzles for everyone*.
+- **Difficulty curve** from loops and strings up to generators, decorators and classic algorithms.
+- **Sound and music:** synthesised effects and generative music per floor, menu and waiting room (mute button, no audio files).
+- **Never logged out:** close the tab, reload or lose Wi-Fi and you (and the host) are put straight back in your
+  dungeon, with your floor, slain bugs and code restored.
+- **Tap straight on creatures** on a phone: if far, your character walks there first.
 - **Clue scrolls** hidden in each hall unlock hints.
 - **Multiplayer:** live dungeon browser, 5-character join codes, a 3D waiting room with avatars and chat, a 10 second
   countdown, and a live in-dungeon leaderboard. Players cannot see each other inside the dungeon.
@@ -53,9 +59,9 @@ Open http://localhost:8080. The console also prints a LAN address for friends on
     Dockerfile render.yaml fly.toml vercel.json   hosting configs
 
 ## Tests
-    node tools/validate.mjs        every buggy program fails, every reference solution passes, each boss bug is isolated
-    node server.js 8080            (in another terminal)
-    node tools/mp-test.mjs         protocol test: create/join/code/countdown/leaderboard/finish/host migration
+    node tools/validate.mjs        hand-written floors: buggy fails, reference solution passes, each boss bug is isolated
+    node tools/validate-variants.mjs   the whole puzzle bank + 40 random generated dungeons
+    node tools/mp-test.mjs         protocol test (starts its own server): create/join/code/countdown/leaderboard/finish/reconnect/host migration
 
 ## License and credits
 Three.js (MIT) and Pyodide (MPL-2.0) are bundled under `vendor/`. Add a LICENSE file of your choice for your own code.

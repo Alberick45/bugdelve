@@ -51,7 +51,15 @@ export const ui = {
     });
     $('btn-create-cancel').addEventListener('click', () => $('create-modal').classList.add('hidden'));
     $('in-floors').addEventListener('input', () => ($('floors-val').textContent = $('in-floors').value));
-    const doCreate = () => cb.create($('in-dname').value.trim(), Number($('in-floors').value));
+    let puzzleMode = 'unique';
+    document.querySelectorAll('#mode-seg button').forEach((b) => b.addEventListener('click', () => {
+      puzzleMode = b.dataset.mode;
+      document.querySelectorAll('#mode-seg button').forEach((x) => x.classList.toggle('on', x === b));
+      $('mode-hint').textContent = puzzleMode === 'unique'
+        ? 'Every player gets their own puzzles (same difficulty). Nobody can copy answers.'
+        : 'Everyone gets exactly the same puzzles. Pure speed race.';
+    }));
+    const doCreate = () => cb.create($('in-dname').value.trim(), Number($('in-floors').value), puzzleMode);
     $('btn-create-go').addEventListener('click', doCreate);
     $('in-dname').addEventListener('keydown', (e) => { if (e.key === 'Enter') doCreate(); });
 
@@ -117,7 +125,7 @@ export const ui = {
       const badge = r.state === 'waiting' ? (full ? 'full' : 'waiting') : r.state;
       const label = { waiting: 'WAITING', countdown: 'STARTING', playing: 'IN PROGRESS', full: 'FULL' }[badge] || badge.toUpperCase();
       el.innerHTML = `<div class="r-top"><b>${esc(r.name)}</b><span class="badge ${badge}">${label}</span></div>
-        <div class="r-meta">Host <b>${esc(r.host)}</b> · ${r.floors} floors · ${r.count}/${r.max} players</div>
+        <div class="r-meta">Host <b>${esc(r.host)}</b> · ${r.floors} floors · ${r.count}/${r.max} players · ${r.mode === 'shared' ? 'same puzzles' : 'unique puzzles'}</div>
         <div class="r-players">${r.players.map((p) => `<span class="dot" style="background:${esc(p.color)}" title="${esc(p.name)}"></span>`).join('')}</div>`;
       el.addEventListener('click', () => { if (joinable) this.selectRoom(r.id); });
       box.appendChild(el);
@@ -167,7 +175,7 @@ export const ui = {
   renderPlayers(players, hostId, youId) {
     $('lp-count').textContent = `(${players.length})`;
     $('lp-players').innerHTML = players.map((p) =>
-      `<div class="lp-p"><span class="dot" style="background:${esc(p.color)}"></span><span>${esc(p.name)}</span>${p.id === hostId ? '<span class="crown">★ HOST</span>' : ''}${p.id === youId ? '<span class="you">(you)</span>' : ''}</div>`).join('');
+      `<div class="lp-p ${p.away ? 'away' : ''}"><span class="dot" style="background:${esc(p.color)}"></span><span>${esc(p.name)}</span>${p.id === hostId ? '<span class="crown">★ HOST</span>' : ''}${p.id === youId ? '<span class="you">(you)</span>' : ''}${p.away ? '<span class="you">away</span>' : ''}</div>`).join('');
     const host = hostId === youId;
     $('btn-play').classList.toggle('hidden', !host);
     $('lp-hint').textContent = host
@@ -210,7 +218,7 @@ export const ui = {
     }
     $('bd-rows').innerHTML = board.map((e) => {
       const frac = e.finished ? 1 : (e.level + Math.min(1, e.bugs / (bugMax(e.level) || 1))) / floors;
-      const status = e.finished ? `✔ ${fmtMs(e.finishTime)}` : !e.connected ? 'left' : `F${e.level + 1}/${floors} · ${e.bugs} bug${e.bugs === 1 ? '' : 's'}`;
+      const status = e.finished ? `✔ ${fmtMs(e.finishTime)}` : !e.connected ? (e.gone ? 'left' : 'away') : `F${e.level + 1}/${floors} · ${e.bugs} bug${e.bugs === 1 ? '' : 's'}`;
       return `<div class="bd-row ${e.id === youId ? 'me' : ''} ${e.finished ? 'done' : ''} ${!e.connected && !e.finished ? 'gone' : ''}">
         <span class="rk">${e.rank}</span><span class="nm"><span class="dot" style="background:${esc(e.color)}"></span>${esc(e.name)}</span><span class="fl">${status}</span>
         <div class="bar"><i style="width:${Math.round(frac * 100)}%"></i></div></div>`;
@@ -228,7 +236,7 @@ export const ui = {
     else $('res-sub').textContent += ' Others are still racing: standings update live.';
     $('res-rows').innerHTML = board.map((e) =>
       `<div class="res-row ${e.id === youId ? 'me' : ''}"><span>${e.rank}</span><span><span class="dot" style="background:${esc(e.color)}"></span>${esc(e.name)}</span>
-       <span class="${e.finished ? 'tm' : 'st'}">${e.finished ? fmtMs(e.finishTime) : e.connected ? `Floor ${e.level + 1}/${floors}` : 'left'}</span></div>`).join('');
+       <span class="${e.finished ? 'tm' : 'st'}">${e.finished ? fmtMs(e.finishTime) : e.connected ? `Floor ${e.level + 1}/${floors}` : e.gone ? 'left' : 'away'}</span></div>`).join('');
   },
   hideResults() { $('results').classList.add('hidden'); },
 };

@@ -367,3 +367,16 @@ body.compact:not(.portrait) .menu-wrap { flex-direction: row; height: var(--vvh,
 body.compact:not(.portrait) .menu-left { width: 42%; flex: none; overflow-y: auto; }
 body.compact:not(.portrait) .menu-right { flex: 1; min-width: 0; overflow-y: auto; }
 body.compact:not(.portrait) #room-list { min-height: 0; }
+/* ═════════════ sound button, reconnect banner, puzzle-mode selector, away state ═════════════ */
+.snd { position: fixed; left: 10px; bottom: 10px; z-index: 60; font: 700 11px "Segoe UI", sans-serif; letter-spacing: 1px; padding: 6px 10px; min-height: 0; border-radius: 14px; background: rgba(12,10,18,0.75); color: var(--text); border: 1px solid rgba(255,255,255,0.25); backdrop-filter: blur(4px); }
+.snd[data-level="0"] { color: var(--dim); border-color: rgba(255,90,90,0.5); }
+.snd[data-level="1"] { color: var(--accent); }
+body.compact .snd { left: calc(8px + var(--sal)); bottom: calc(168px + var(--sab)); }
+body.compact:not([data-mode="play"]):not([data-mode="lobby"]) .snd { bottom: calc(8px + var(--sab)); }
+body.kb .snd, body[data-mode="editor"] .snd { display: none; }
+#reconnect { position: fixed; top: calc(10px + var(--sat)); left: 50%; transform: translateX(-50%); z-index: 70; background: rgba(120,30,30,0.92); border: 1px solid #ff8a8a; border-radius: 8px; padding: 8px 16px; font-size: 13px; max-width: 92vw; text-align: center; animation: pulse 1.6s infinite; }
+.seg { display: flex; gap: 6px; }
+.seg button { flex: 1; padding: 8px 6px; font-size: 13px; }
+.seg button.on { background: rgba(255,179,92,0.18); border-color: var(--accent); color: var(--accent); }
+.lp-p.away { opacity: 0.5; }
+.plate.avatar.away { opacity: 0.55; }

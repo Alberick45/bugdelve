@@ -73,3 +73,48 @@ the portal and dust; `lava: true` adds glowing lava channels beside the hall.
 ## Adding a new creature shape
 Add a builder in `js/monsters.js` (return `{ group, eyes, update(t, dt) }`, face +Z) and register it in
 `buildMonster`'s `switch`. Boss heads are produced by the `boss(color, glow, heads)` builder.
+---
+
+# The puzzle bank and dungeon generator (what players actually get)
+
+Every run is **generated**: `buildDungeon({ seed, floors })` in `js/gen.js` assembles N floors from the *puzzle bank*
+(`js/bank1.js`, `bank2.js`, `bank3.js`), so no two dungeons are alike. The hand-written floors above remain in the pool
+(about a 1 in 4 chance per floor, adapted to the new theme/layout).
+
+## What varies
+- **Puzzles:** per floor, 3 small bugs (the third is a hidden-test "fog" monster) and a boss made of 3 to 5 independent
+  single-bug functions drawn from the bank. Difficulty is a curve over depth: floor `i` of `N` uses tier `1 + floor(5*i/N)`
+  (tier 1 = loops/strings ... tier 5 = generators, decorators, algorithms). Neighbouring tiers are used when a tier runs out.
+- **Variants & names:** an entry has several *variants* (different bug, different task) and a pool of function *names*.
+- **Creatures:** shape (beetle, spider, centipede, wasp, larva), body colour, glow colour and names are random.
+- **Layout:** monster stations, clue pedestals (either side), pillar rows, torch positions, rubble, theme palette (with RGB
+  jitter), fog density, floor/wall texture seeds, level and boss names, intro text.
+- **Per player or shared:** the room's `mode` decides whether all players use the same seed (`shared`) or each uses
+  `hashSeed(room.seed, playerId)` (`unique`).
+
+Current size: **61 entries, 176 entry/variant/name combinations**, plus the 10 hand-written floors. Multiplied by the random
+combinations of 3 + 3..5 puzzles per floor and 5-10 floors, the number of distinct dungeons is astronomically large.
+
+## Adding a puzzle to the bank
+Open the bank file for the tier and add an entry:
+
+    E('id', tier, ['name_a', 'name_b'], 'Tag', 'story shown in the editor', [
+      V('{fn}(x) must do ...',           // task text
+        'hint shown after finding the clue',
+        `def {fn}(x): ...buggy...`,      // buggy code
+        `def {fn}(x): ...fixed...`,      // reference solution
+        [['{fn}(1)', '2'], ['{fn}(0)', '0'], ['{fn}(5)', 'None', { raises: 'ValueError' }]]),  // [call, expect, {setup, raises}]
+    ], { fog: true /* good as a hidden-test monster */, boss: true /* may be one head of a boss */ })
+
+Rules:
+- `{fn}` is replaced by one of the `names`. Use `['']` for classes (the class names are then fixed in the code) and keep
+  every function name **unique across the whole bank** (validated), because bosses combine several entries into one file.
+- One bug per variant. The buggy code must fail at least one test and the fixed code must pass all of them.
+- Avoid f-strings and the sequence `${` in the Python code (the sources are JS template literals).
+- `fixed` ships to the browser with the rest of the bank (it is needed to prove solvability); it is never shown in the UI.
+
+## Validating
+    node tools/validate-variants.mjs [dungeons]
+
+Checks **every** entry x variant x name (buggy fails, fixed passes) and then generates N random dungeons (default 40) and
+re-checks every monster and every boss head. `node tools/validate.mjs` still validates the hand-written floors.

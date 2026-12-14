@@ -155,6 +155,9 @@ For quick experiments you can skip step 2 and append `?ws=wss://bugdelve-server.
 |---|---|---|
 | `PORT` | `8080` | HTTP + WebSocket port (also accepted as the first CLI argument) |
 | `ALLOWED_ORIGINS` | *(unset)* | Comma-separated origins allowed to open the WebSocket. Unset = any |
+| `LOBBY_GRACE_S` | `300` | Seconds a disconnected player keeps their seat in a waiting room |
+| `PLAY_GRACE_S` | `900` | Seconds a disconnected player keeps their seat during a race |
+| `HOST_GRACE_S` | `45` | Seconds a disconnected host stays host before the role moves to another player |
 
 Tunable constants at the top of `server.js`: `MAX_PLAYERS` (10), `MIN_FLOORS` (5), `MAX_FLOORS` (10), `COUNTDOWN` (10 s).
 

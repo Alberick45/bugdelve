@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node server.js",
     "validate": "node tools/validate.mjs",
+    "validate:variants": "node tools/validate-variants.mjs",
     "test:mp": "node tools/mp-test.mjs"
   },
   "dependencies": {

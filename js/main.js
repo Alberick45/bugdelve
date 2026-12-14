@@ -3,8 +3,9 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { LEVELS } from './levels.js';
-import { buildLevel, SPAWN } from './dungeon.js';
+import { buildDungeon, hashSeed } from './gen.js';
+import { audio } from './audio.js';
+import { buildLevel, clearTextureCache, SPAWN } from './dungeon.js';
 import { PyRunner } from './pyrunner.js';
 import { Editor } from './editor.js';
 import { Net } from './net.js';
@@ -87,18 +88,35 @@ const game = {
   levelIndex: 0,
   floors: 5,
   multi: false,
+  levels: [],
+  seed: 0,
   dungeon: null,
   ls: null,
   unlocked: params.get('dev') ? 5 : Math.min(5, save.unlocked || 1),
   run: { time: 0, hints: 0 },
   youId: null,
   room: null,
-  mp: { board: [], startedAt: 0, finished: false },
+  mp: { board: [], startedAt: 0, finished: false, over: false },
 };
 const player = { x: SPAWN.x, z: SPAWN.z, yaw: 0, pitch: 0, bob: 0 };
 const keys = new Set();
 let plates = [];
 let target = null;
+let autoWalk = null;
+
+// Secret per-browser identity: lets the server put you back in your dungeon after a reload / dropped connection.
+const TOKEN_KEY = 'bugdelve.token';
+let token = (() => {
+  try {
+    let t = localStorage.getItem(TOKEN_KEY);
+    if (!t) {
+      const a = new Uint8Array(18); crypto.getRandomValues(a);
+      t = btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      localStorage.setItem(TOKEN_KEY, t);
+    }
+    return t;
+  } catch { return null; }
+})();
 
 function lockPointer() {
   if (isTouch) return;
@@ -114,6 +132,39 @@ function toast(msg, cls = '') {
   setTimeout(() => el.remove(), 3700);
 }
 
+// ───────────── generated dungeons ─────────────
+function setDungeon(seed, floors) {
+  unloadDungeon();
+  clearTextureCache();
+  game.seed = seed;
+  game.floors = floors;
+  game.levels = buildDungeon({ seed, floors });
+}
+const randomSeed = () => 1 + Math.floor(Math.random() * 2147483000);
+// In "unique" dungeons every player gets their own puzzles from the same difficulty curve.
+const seedForRoom = (room) => (room.mode === 'shared' ? room.seed : hashSeed(room.seed, game.youId));
+
+// ───────────── run snapshot (survives a closed tab) ─────────────
+const RUN_KEY = 'bugdelve.run';
+let saveT = 0;
+function saveRun() {
+  if (!game.multi || !game.ls || !game.room) return;
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    const ls = game.ls;
+    try {
+      localStorage.setItem(RUN_KEY, JSON.stringify({ roomId: game.room.id, you: game.youId, level: game.levelIndex, slain: [...ls.slain], heads: [...ls.heads], clues: [...ls.clues], codes: ls.codes, hints: game.run.hints }));
+    } catch {}
+  }, 400);
+}
+const loadRun = () => { try { return JSON.parse(localStorage.getItem(RUN_KEY)); } catch { return null; } };
+const clearRun = () => { clearTimeout(saveT); try { localStorage.removeItem(RUN_KEY); } catch {} };
+
+// Messages that must not be lost while offline (progress / finish) are queued and flushed after reconnecting.
+const outbox = [];
+function sendRel(type, data) { if (net.open) net.send(type, data); else outbox.push([type, data]); }
+function flushOutbox() { while (outbox.length && net.open) { const [t, d] = outbox.shift(); net.send(t, d); } }
+
 // ───────────── dungeon loading ─────────────
 function unloadDungeon() {
   if (game.dungeon) {
@@ -127,7 +178,8 @@ function unloadDungeon() {
 
 function loadLevel(idx) {
   unloadDungeon();
-  const level = LEVELS[idx];
+  autoWalk = null;
+  const level = game.levels[idx];
   game.levelIndex = idx;
   const th = level.theme;
   scene.background = new THREE.Color(th.fog);
@@ -157,6 +209,28 @@ function loadLevel(idx) {
   }
   updateHud();
   reportProgress();
+  saveRun();
+}
+
+/** Re-apply a saved floor state (after the tab was closed): no animations, no sound. */
+function restoreFloor(snap) {
+  const d = game.dungeon, ls = game.ls, level = game.levels[game.levelIndex];
+  Object.assign(ls.codes, snap.codes || {});
+  for (const c of d.clues) if ((snap.clues || []).includes(c.def.id)) { d.takeClue(c); ls.clues.add(c.def.id); }
+  for (const mo of d.monsters) {
+    if (!(snap.slain || []).includes(mo.def.id)) continue;
+    d.slay(mo);
+    mo.dying = -1; mo.model.group.visible = false; mo.ring.visible = false;
+    ls.slain.add(mo.def.id);
+  }
+  const bossDead = ls.slain.has(level.boss.id);
+  (snap.heads || []).forEach((g) => { if (!bossDead) d.killHead(g); ls.heads.add(g); });
+  const done = level.monsters.filter((m) => ls.slain.has(m.id)).length;
+  d.updateSign(done, level.monsters.length);
+  if (done === level.monsters.length) { d.openGate(); d.state.gateLift = 1; ls.gateOpen = true; }
+  if (bossDead) d.showPortal();
+  d.state.shake = 0;
+  updateHud();
 }
 
 function showLevelCard(level) {
@@ -173,11 +247,11 @@ function showLevelCard(level) {
 }
 
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-const bugsInLevel = (idx) => LEVELS[idx].monsters.length + LEVELS[idx].boss.bugs;
+const bugsInLevel = (idx) => (game.levels[idx] ? game.levels[idx].monsters.length + game.levels[idx].boss.bugs : 6);
 
 function updateHud() {
   if (!game.ls) return;
-  const level = LEVELS[game.levelIndex];
+  const level = game.levels[game.levelIndex];
   const ls = game.ls;
   $('hud-level').innerHTML = `<b>Floor ${game.levelIndex + 1}/${game.floors}</b> · ${level.name}`;
   const done = level.monsters.filter((m) => ls.slain.has(m.id)).length;
@@ -193,10 +267,10 @@ function updateHud() {
 
 function reportProgress() {
   if (!game.multi || !game.ls) return;
-  const level = LEVELS[game.levelIndex];
+  const level = game.levels[game.levelIndex];
   const minions = level.monsters.filter((m) => game.ls.slain.has(m.id)).length;
   const bugs = minions + (game.ls.slain.has(level.boss.id) ? level.boss.bugs : game.ls.heads.size);
-  net.send('progress', { level: game.levelIndex, bugs });
+  sendRel('progress', { level: game.levelIndex, bugs });
 }
 
 // ───────────── game flow ─────────────
@@ -207,17 +281,25 @@ function setPlayUi(on) {
   document.body.classList.toggle('mp', on && game.multi);
 }
 
-function startGame(idx) {
+function startGame(idx, snap) {
   ui.showMenu(false);
   ui.hideLobby();
   ui.hideResults();
   setPlayUi(true);
-  game.run = { time: 0, hints: 0 };
+  game.run = { time: 0, hints: (snap && snap.hints) || 0 };
   loadLevel(idx);
-  showLevelCard(LEVELS[idx]);
+  if (snap && game.room && snap.roomId === game.room.id && snap.level === idx) restoreFloor(snap);
+  showLevelCard(game.levels[idx]);
   game.mode = 'play';
+  audio.setTheme({ floor: idx + 1, seed: game.seed });
   if (!document.pointerLockElement) lockPointer();
   if (isTouch && innerHeight > innerWidth && !startGame.tipped) { startGame.tipped = true; toast('Tip: rotate your phone for a wider view'); }
+}
+
+function startSolo(idx) {
+  game.multi = false; game.room = null;
+  setDungeon(randomSeed(), 5);
+  startGame(idx);
 }
 
 function goToMenu() {
@@ -227,22 +309,28 @@ function goToMenu() {
   $('pause').classList.add('hidden');
   $('levelcard').classList.add('hidden');
   $('fade').classList.remove('on');
+  showReconnect(false);
   setPlayUi(false);
   if (lobby.active) lobby.exit();
   game.multi = false; game.room = null; game.floors = 5;
-  game.mp = { board: [], startedAt: 0, finished: false };
+  game.mp = { board: [], startedAt: 0, finished: false, over: false };
+  outbox.length = 0;
+  clearRun();
   document.exitPointerLock?.();
+  setDungeon(randomSeed(), 5);
   loadLevel(0);
   game.mode = 'menu';
+  audio.setTheme('menu');
   ui.resetJoin();
   ui.showMenu(true);
-  net.send('hello', { name: profile.name || 'Coder', color: profile.color });
+  sendHello();
 }
 
 function slayMonster(mo) {
-  const d = game.dungeon, ls = game.ls, level = LEVELS[game.levelIndex];
+  const d = game.dungeon, ls = game.ls, level = game.levels[game.levelIndex];
   d.slay(mo);
   ls.slain.add(mo.def.id);
+  audio.play(mo.isBoss ? 'boss' : 'slay');
   if (!mo.isBoss) {
     toast(`Bug squashed: ${mo.def.name}`, 'good');
     const done = level.monsters.filter((m) => ls.slain.has(m.id)).length;
@@ -253,6 +341,7 @@ function slayMonster(mo) {
         d.openGate();
         ls.gateOpen = true;
         d.state.shake = 1;
+        audio.play('gate');
         toast('The boss gate grinds open!', 'good');
         updateHud();
       }, 1200);
@@ -263,43 +352,51 @@ function slayMonster(mo) {
     setTimeout(() => {
       if (game.dungeon !== d) return;
       d.showPortal();
+      audio.play('portal');
       toast(last ? 'The final portal opens.' : 'A portal opens. Descend deeper.', 'good');
     }, 2400);
     if (!game.multi) {
       game.unlocked = Math.max(game.unlocked, Math.min(5, level.id + 1));
       persist();
     } else if (last) {
-      net.send('finished');
+      sendRel('finished', {});
     }
   }
   reportProgress();
+  saveRun();
   updateHud();
 }
 
 function openEditor(mo) {
   if (game.mode !== 'play') return;
-  const ls = game.ls, level = LEVELS[game.levelIndex];
+  const ls = game.ls, level = game.levels[game.levelIndex];
   game.mode = 'editor';
+  autoWalk = null;
   document.exitPointerLock?.();
+  audio.play('open');
+  audio.setDuck(0.3);
   const clue = level.clues.find((c) => c.for === mo.def.id);
   editor.show(mo, {
     code: ls.codes[mo.def.id] ?? mo.def.code,
     hint: clue && ls.clues.has(clue.id) ? clue.text : null,
     slain: ls.slain.has(mo.def.id),
     bossHeads: ls.heads,
-    onChange: (c) => (ls.codes[mo.def.id] = c),
+    onChange: (c) => { ls.codes[mo.def.id] = c; saveRun(); },
     onHintUsed: () => { ls.hints++; game.run.hints++; },
-    onResult: ({ allPass, groups }) => {
+    onResult: ({ allPass, groups, crashed }) => {
       if (game.ls !== ls) return;
+      audio.play(crashed ? 'error' : allPass ? 'pass' : 'fail');
       if (mo.isBoss) {
         for (const g of groups) {
           if (!ls.heads.has(g)) {
             ls.heads.add(g);
             game.dungeon.killHead(g);
+            audio.play('head');
             toast(`Head destroyed: ${mo.def.headNames[g]}`, 'good');
           }
         }
         reportProgress();
+        saveRun();
         updateHud();
       }
       if (allPass && !ls.slain.has(mo.def.id)) {
@@ -308,6 +405,7 @@ function openEditor(mo) {
       }
     },
     onClose: () => {
+      audio.setDuck(1);
       if (game.mode === 'editor') game.mode = 'play';
       if (game.mode === 'play' && !isTouch) $('pause').classList.remove('hidden');
     },
@@ -317,15 +415,19 @@ function openEditor(mo) {
 function takeClue(c) {
   game.dungeon.takeClue(c);
   game.ls.clues.add(c.def.id);
-  const lv = LEVELS[game.levelIndex];
+  audio.play('clue');
+  const lv = game.levels[game.levelIndex];
   const m = [...lv.monsters, lv.boss].find((x) => x.id === c.def.for);
   toast(`Clue found: use Hint on ${m.name}`, '');
+  saveRun();
   updateHud();
 }
 
 function descend() {
   if (game.mode !== 'play') return;
   game.mode = 'transition';
+  autoWalk = null;
+  audio.play('descend');
   game.run.time += (performance.now() - game.ls.start) / 1000;
   $('fade').classList.add('on');
   setTimeout(() => {
@@ -334,6 +436,7 @@ function descend() {
       document.exitPointerLock?.();
       setPlayUi(false);
       $('fade').classList.remove('on');
+      audio.play('finish');
       if (game.multi) {
         ui.hideBoard();
         game.mode = 'results';
@@ -346,26 +449,30 @@ function descend() {
       return;
     }
     loadLevel(game.levelIndex + 1);
-    showLevelCard(LEVELS[game.levelIndex]);
+    showLevelCard(game.levels[game.levelIndex]);
+    audio.setTheme({ floor: game.levelIndex + 1, seed: game.seed });
     $('fade').classList.remove('on');
     game.mode = 'play';
   }, 900);
 }
 
 // ───────────── multiplayer wiring ─────────────
-const playerList = () => [...lobby.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color }));
-const sendHello = () => net.send('hello', { name: profile.name || 'Coder', color: profile.color });
+const playerList = () => [...lobby.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, away: !!p.away }));
+const sendHello = () => net.send('hello', { name: profile.name || 'Coder', color: profile.color, token });
+const showReconnect = (on) => $('reconnect').classList.toggle('hidden', !on);
 
 function enterLobby(room, players, youId) {
   game.youId = youId;
   game.room = room;
   game.multi = true;
   game.floors = room.floors;
+  if (lobby.active) lobby.exit();
   unloadDungeon();
   ui.showMenu(false);
   ui.closeCreate();
   ui.resetJoin();
   setPlayUi(false);
+  $('pause').classList.add('hidden');
   lobby.enter(room, players, youId);
   const me = lobby.players.get(youId);
   if (me) { me.yaw = Math.PI; me.tyaw = Math.PI; camera.position.set(me.x, 3.2, me.z + 5.6); }
@@ -373,27 +480,100 @@ function enterLobby(room, players, youId) {
   ui.showLobby(room);
   ui.renderPlayers(playerList(), room.hostId, youId);
   game.mode = 'lobby';
+  audio.setTheme('lobby');
+}
+
+/** Start (or continue) a multiplayer run at `floor`, optionally restoring a saved floor state. */
+function enterRun(room, floors, floor, snap) {
+  game.room = room; game.multi = true;
+  if (lobby.active) lobby.exit();
+  ui.hideLobby(); ui.setCountdown(null);
+  setDungeon(seedForRoom(room), floors);
+  startGame(floor, snap);
+  ui.showBoard(game.mp.board, game.floors, game.youId, bugsInLevel);
 }
 
 net.on('open', () => { ui.setOnline(true); sendHello(); });
 net.on('close', () => {
   ui.setOnline(false);
-  if (game.multi) { toast('Disconnected from server'); goToMenu(); }
+  if (game.multi || game.room) showReconnect(true); // keep playing; the server holds your seat
+});
+net.on('hello_ok', (m) => {
+  if (m.token && m.token !== token) { token = m.token; try { localStorage.setItem(TOKEN_KEY, token); } catch {} }
+  showReconnect(false);
+  if (!m.resumed && game.multi && game.room && game.mode !== 'results') {
+    toast('Your dungeon is gone (the server restarted or the seat expired)');
+    goToMenu();
+  }
 });
 net.on('rooms', (m) => { if (game.mode === 'menu') ui.renderRooms(m.rooms); });
 net.on('error', (m) => { ui.joinError(m.message); toast(m.message); });
-net.on('joined', (m) => enterLobby(m.room, m.players, m.you));
+net.on('joined', (m) => {
+  enterLobby(m.room, m.players, m.you);
+  if (m.resumed) { toast('Welcome back! You are in your dungeon again.', 'good'); flushOutbox(); }
+  else audio.play('join');
+});
+net.on('resume_run', (m) => {
+  game.youId = m.you;
+  game.floors = m.floors;
+  game.mp.board = m.board;
+  game.mp.over = false;
+  game.mp.startedAt = performance.now() - m.elapsed;
+  if (['play', 'editor', 'transition', 'results'].includes(game.mode) && game.room && game.room.id === m.room.id) {
+    // same page, only the socket dropped: local state is intact
+    game.room = m.room;
+    if (game.mode !== 'results') ui.showBoard(m.board, m.floors, m.you, bugsInLevel);
+    flushOutbox(); reportProgress();
+    toast('Reconnected', 'good');
+    return;
+  }
+  // page reloaded (or the run started while we were away): rebuild from the server + local snapshot
+  const e = m.entry;
+  if (e && e.finished) {
+    game.room = m.room; game.multi = true;
+    if (lobby.active) lobby.exit();
+    ui.showMenu(false); ui.hideLobby(); unloadDungeon();
+    game.mode = 'results';
+    ui.showResults(m.board, m.floors, m.you, false);
+    return;
+  }
+  const snap = loadRun();
+  const usable = snap && snap.roomId === m.room.id && snap.level >= (e ? e.level : 0) ? snap : null;
+  const floor = usable ? usable.level : e ? e.level : 0;
+  ui.showMenu(false);
+  enterRun(m.room, m.floors, floor, usable);
+  // catch the server up on floors finished while offline
+  if (usable && e) for (let l = e.level + 1; l <= usable.level; l++) sendRel('progress', { level: l, bugs: 0 });
+  reportProgress();
+  toast(usable ? 'Welcome back! Your run was restored.' : 'Welcome back! You rejoined the race.', 'good');
+});
 net.on('player_join', (m) => {
   if (game.mode !== 'lobby') return;
   lobby.addPlayer(m.player);
   ui.chat(null, null, `${m.player.name} joined.`, true);
+  audio.play('join');
   ui.renderPlayers(playerList(), game.room.hostId, game.youId);
 });
 net.on('player_leave', (m) => {
   if (game.mode !== 'lobby') return;
   const p = lobby.players.get(m.id);
   if (p) ui.chat(null, null, `${p.name} left.`, true);
+  audio.play('leave');
   lobby.removePlayer(m.id);
+  ui.renderPlayers(playerList(), game.room.hostId, game.youId);
+});
+net.on('player_away', (m) => {
+  if (game.mode !== 'lobby') return;
+  lobby.setAway(m.id, true);
+  const p = lobby.players.get(m.id);
+  if (p) ui.chat(null, null, `${p.name} lost connection (their seat is held).`, true);
+  ui.renderPlayers(playerList(), game.room.hostId, game.youId);
+});
+net.on('player_back', (m) => {
+  if (game.mode !== 'lobby') return;
+  lobby.setAway(m.id, false);
+  const p = lobby.players.get(m.id);
+  if (p) ui.chat(null, null, `${p.name} is back.`, true);
   ui.renderPlayers(playerList(), game.room.hostId, game.youId);
 });
 net.on('host', (m) => {
@@ -408,23 +588,28 @@ net.on('chat', (m) => {
   if (game.mode !== 'lobby') return;
   ui.chat(m.name, m.color, m.text);
   lobby.say(m.id, m.text);
+  if (m.id !== game.youId) audio.play('chat');
 });
-net.on('countdown', (m) => { if (game.mode === 'lobby') ui.setCountdown(m.n, game.room.hostId === game.youId); });
+net.on('countdown', (m) => {
+  if (game.mode !== 'lobby') return;
+  ui.setCountdown(m.n, game.room.hostId === game.youId);
+  audio.play('tick');
+});
 net.on('countdown_cancel', () => { ui.setCountdown(null); ui.chat(null, null, 'Countdown cancelled.', true); });
 net.on('begin', (m) => {
   if (game.mode !== 'lobby') return;
   ui.setCountdown(null);
+  audio.play('go');
   game.floors = m.floors;
   game.multi = true;
-  game.mp = { board: m.board, startedAt: performance.now(), finished: false };
+  if (m.room) game.room = m.room;
+  game.mp = { board: m.board, startedAt: performance.now(), finished: false, over: false };
+  clearRun();
   $('fade').classList.add('on');
   setTimeout(() => {
     if (!game.multi || !game.room) return;
-    lobby.exit();
-    ui.hideLobby();
-    startGame(0);
+    enterRun(game.room, m.floors, 0, null);
     $('fade').classList.remove('on');
-    ui.showBoard(game.mp.board, game.floors, game.youId, bugsInLevel);
   }, 700);
 });
 net.on('board', (m) => {
@@ -434,16 +619,16 @@ net.on('board', (m) => {
   else if (game.multi && game.mode !== 'lobby') ui.showBoard(m.board, m.floors, game.youId, bugsInLevel);
 });
 net.on('finish', (m) => {
-  if (m.id === game.youId) { game.mp.finished = true; toast(`You finished #${m.rank} in ${fmtMs(m.time)}!`, 'good'); }
+  if (m.id === game.youId) { game.mp.finished = true; audio.play('finish'); toast(`You finished #${m.rank} in ${fmtMs(m.time)}!`, 'good'); }
   else toast(`${m.name} finished #${m.rank}`);
 });
 net.on('left', () => { if (game.mode !== 'menu') goToMenu(); });
 
 ui.init({
   profileChanged: () => { if (net.open && !game.room) sendHello(); },
-  create: (name, floors) => net.send('create', { name, floors }),
+  create: (name, floors, mode) => net.send('create', { name, floors, mode }),
   join: (roomId, code) => net.send('join', { roomId, code }),
-  solo: (idx) => { game.multi = false; game.floors = 5; startGame(idx); },
+  solo: (idx) => startSolo(idx),
   start: () => net.send('start'),
   cancel: () => net.send('cancel'),
   leave: () => { if (net.open) net.send('leave'); else goToMenu(); },
@@ -456,9 +641,9 @@ const lsEl = $('levelselect');
 for (let i = 0; i < 5; i++) {
   const b = document.createElement('button');
   b.textContent = String(i + 1);
-  b.title = `Solo: start at level ${i + 1}`;
+  b.title = `Solo: start at floor ${i + 1}`;
   b.disabled = i >= game.unlocked;
-  b.addEventListener('click', () => { game.multi = false; game.floors = 5; startGame(i); });
+  b.addEventListener('click', () => startSolo(i));
   lsEl.appendChild(b);
 }
 $('btn-again').addEventListener('click', () => goToMenu());
@@ -467,7 +652,6 @@ $('btn-pause-leave').addEventListener('click', (e) => {
   $('pause').classList.add('hidden');
   if (game.multi && net.open) net.send('leave'); else goToMenu();
 });
-
 // ───────────── input ─────────────
 const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
 addEventListener('keydown', (e) => {
@@ -524,6 +708,7 @@ function lookDelta(dx, dy) {
   }
 }
 initTouch({
+  onTap: (x, y) => tapAt(x, y),
   onLook: lookDelta,
   onMenu: () => { if (game.mode === 'play') $('pause').classList.remove('hidden'); },
 });
@@ -535,6 +720,44 @@ fsBtn.addEventListener('click', () => {
   const r = document.documentElement.requestFullscreen?.();
   if (r && r.then) r.then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
 });
+
+// ── tap straight on a creature / scroll / portal (touch): interact if close, otherwise walk there first ──
+const raycaster = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+function tapAt(x, y) {
+  if (game.mode !== 'play' || !game.dungeon) return;
+  const d = game.dungeon;
+  const picks = [];
+  for (const mo of d.monsters) if (mo.alive && mo.hit) picks.push({ obj: mo.hit, type: 'monster', mo, x: mo.model.group.position.x, z: mo.model.group.position.z, range: mo.isBoss ? 6.2 : 3.4 });
+  for (const c of d.clues) if (!c.taken && c.hit) picks.push({ obj: c.hit, type: 'clue', c, x: c.group.position.x, z: c.group.position.z, range: 2.6 });
+  if (d.state.portalOn && d.portalHit) picks.push({ obj: d.portalHit, type: 'portal', x: d.portalPos.x, z: d.portalPos.z, range: 3.6 });
+  ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  const hits = raycaster.intersectObjects(picks.map((p) => p.obj), false);
+  if (!hits.length) { autoWalk = null; return; }
+  const pick = picks.find((p) => p.obj === hits[0].object);
+  if (Math.hypot(pick.x - player.x, pick.z - player.z) <= pick.range) { target = { ...pick, dist: 0 }; autoWalk = null; interact(); }
+  else { autoWalk = { ...pick, goal: pick.range * 0.75 }; audio.play('click'); }
+}
+function stepAutoWalk(dt) {
+  const d = game.dungeon, a = autoWalk;
+  if (Math.hypot(touch.x, touch.y) > 0.15 || (a.type === 'monster' && !a.mo.alive) || (a.type === 'clue' && a.c.taken)) { autoWalk = null; return false; }
+  const dx = a.x - player.x, dz = a.z - player.z, dist = Math.hypot(dx, dz);
+  if (dist <= a.goal) { target = { ...a, dist }; autoWalk = null; interact(); return false; }
+  const want = Math.atan2(-dx, -dz);
+  let diff = want - player.yaw; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+  player.yaw += diff * Math.min(1, dt * 8);
+  player.pitch += (-0.05 - player.pitch) * Math.min(1, dt * 3);
+  const sp = (touch.sprint ? 6.2 : 4.2) * dt;
+  const mx = (dx / dist) * sp, mz = (dz / dist) * sp;
+  const ox = player.x, oz = player.z;
+  if (d.canStand(player.x + mx, player.z)) player.x += mx;
+  if (d.canStand(player.x, player.z + mz)) player.z += mz;
+  a.stuck = Math.hypot(player.x - ox, player.z - oz) < sp * 0.2 ? (a.stuck || 0) + dt : 0;
+  if (a.stuck > 0.7) { autoWalk = null; return false; }
+  player.bob += dt * 8;
+  return true;
+}
 
 function interact() {
   if (!target) return;
@@ -548,8 +771,10 @@ const fwd = new THREE.Vector3();
 const tmp = new THREE.Vector3();
 const clock = new THREE.Clock();
 
+let stepT = 0;
 function movePlayer(dt) {
   const d = game.dungeon;
+  if (autoWalk && stepAutoWalk(dt)) { stepT += dt; if (stepT > 0.4) { stepT = 0; audio.play('step'); } return; }
   let f = 0, s = 0;
   if (keys.has('KeyW') || keys.has('ArrowUp')) f += 1;
   if (keys.has('KeyS') || keys.has('ArrowDown')) f -= 1;
@@ -567,6 +792,8 @@ function movePlayer(dt) {
     if (d.canStand(player.x + dx, player.z)) player.x += dx;
     if (d.canStand(player.x, player.z + dz)) player.z += dz;
     player.bob += dt * (keys.has('ShiftLeft') || touch.sprint ? 11 : 7.5);
+    stepT += dt;
+    if (stepT > (keys.has('ShiftLeft') || touch.sprint ? 0.27 : 0.42)) { stepT = 0; audio.play('step'); }
   }
 }
 
@@ -657,6 +884,7 @@ function frame() {
   if (game.mode === 'play') {
     movePlayer(dt);
     updateTarget();
+    audio.setIntensity(player.z < -36 ? 1 : 0);
     if (Math.floor(t * 4) !== Math.floor((t - dt) * 4)) updateHud();
   } else if (game.mode === 'menu') {
     player.yaw = Math.sin(t * 0.15) * 0.35;
@@ -679,7 +907,18 @@ function frame() {
   if (!window.__noRender) composer.render();
 }
 
+setDungeon(randomSeed(), 5);
 loadLevel(0);
+audio.setTheme('menu');
 frame();
 
-window.__dd = { game, player, LEVELS, editor, runner, slayMonster, startGame, net, lobby, ui, profile };
+// ── sound: unlock on first gesture, click blips, floating mute button ──
+const sndBtn = $('snd');
+const syncSnd = () => { sndBtn.textContent = audio.label(); sndBtn.dataset.level = audio.level; };
+syncSnd();
+audio.onChange(syncSnd);
+sndBtn.addEventListener('click', (e) => { e.stopPropagation(); audio.unlock(); audio.cycle(); audio.play('click'); });
+['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => audio.unlock(), { capture: true }));
+document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('button') && e.target.id !== 'snd') audio.play('click'); }, true);
+
+window.__dd = { camera, game, player, get LEVELS() { return game.levels; }, setDungeon, randomSeed, audio, editor, runner, slayMonster, startGame, net, lobby, ui, profile };

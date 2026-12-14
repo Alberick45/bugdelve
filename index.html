@@ -31,6 +31,8 @@
   <div id="toasts"></div>
   <div id="pystatus">Python: summoning…</div>
   <div id="fade"></div>
+  <button id="snd" class="snd" title="Sound">SOUND ON</button>
+  <div id="reconnect" class="hidden"><b>Connection lost.</b> Reconnecting... your seat is held for a few minutes, keep playing.</div>
   <div id="levelcard" class="hidden"><div class="lc-sub" id="lc-sub"></div><div class="lc-name" id="lc-name"></div><div class="lc-intro" id="lc-intro"></div></div>
   <div id="countdown" class="hidden"><div class="cd-label">The gate opens in</div><div id="cd-num">10</div><div class="cd-sub">Get ready. Everyone enters the same floor.</div></div>
 
@@ -90,7 +92,10 @@
       <input id="in-dname" maxlength="24" placeholder="e.g. Friday Night Bugs" autocomplete="off" />
       <label for="in-floors">Floors: <b id="floors-val">7</b></label>
       <input id="in-floors" type="range" min="5" max="10" value="7" />
-      <div class="hint">More floors = longer race (levels 6-10 add lists, exceptions, classes, generators and classic algorithms).</div>
+      <div class="hint">More floors = a longer race. Difficulty rises with depth; every dungeon is generated fresh.</div>
+      <label>Puzzles</label>
+      <div id="mode-seg" class="seg"><button data-mode="unique" class="on" type="button">Unique per player</button><button data-mode="shared" type="button">Same for everyone</button></div>
+      <div class="hint" id="mode-hint">Every player gets their own puzzles (same difficulty). Nobody can copy answers.</div>
       <div id="create-err" class="err"></div>
       <div class="row"><button id="btn-create-go" class="primary">Create</button><button id="btn-create-cancel">Cancel</button></div>
     </div>
