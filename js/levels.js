@@ -1,7 +1,7 @@
 import { MORE_LEVELS } from './levels_b.js';
 import { LATE_LEVELS } from './levels_c.js';
 import { FINAL_LEVELS } from './levels_d.js';
-// Level data for Debug Depths.
+// Level data for Bugdelve.
 // Each monster = one buggy Python program + tests. Boss = several bugs, each test tagged with a `group`
 // (one group = one bug = one head/eye of the boss).
 const T = (call, expect, o = {}) => ({ call, expect, ...o });

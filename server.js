@@ -1,4 +1,4 @@
-// Debug Depths server: static files + WebSocket lobby/rooms. Run: node server.js [port]
+// Bugdelve server: static files + WebSocket lobby/rooms. Run: node server.js [port]
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +24,11 @@ const PUBLIC = [/^\/$/, /^\/index\.html$/, /^\/style\.css$/, /^\/js\//, /^\/vend
 
 const server = http.createServer((req, res) => {
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p === '/healthz') {
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: clients.size, uptime: Math.round(process.uptime()) }));
+    return;
+  }
   if (p === '/') p = '/index.html';
   const file = path.resolve(root, '.' + p);
   if (!file.startsWith(root + path.sep) || !PUBLIC.some((r) => r.test(p))) {
@@ -245,7 +250,13 @@ function enter(c, room) {
 }
 
 // ───────────────────────── websocket ─────────────────────────
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
+// Optional origin allow-list (comma separated), e.g. ALLOWED_ORIGINS=https://bugdelve.vercel.app,https://play.example.com
+// Leave unset to accept any origin (fine for same-host deployments and local play).
+const ALLOWED = (process.env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+const wss = new WebSocketServer({
+  server, path: '/ws', maxPayload: 4096,
+  verifyClient: ({ origin }) => !ALLOWED.length || ALLOWED.includes(origin),
+});
 wss.on('connection', (ws) => {
   const c = { id: nextId++, ws, name: '', color: '#ff9a3c', room: null, hello: false, x: 0, z: 0, yaw: 0, moving: 0, dirty: false, lastChat: 0, tokens: 60, alive: true };
   clients.add(c);
@@ -279,7 +290,7 @@ setInterval(() => {
 }, 100);
 
 server.listen(port, '0.0.0.0', () => {
-  console.log(`Debug Depths running at http://localhost:${port}`);
+  console.log(`Bugdelve running at http://localhost:${port}`);
   for (const list of Object.values(os.networkInterfaces()))
     for (const i of list || []) if (i.family === 'IPv4' && !i.internal) console.log(`  friends on your network: http://${i.address}:${port}`);
 });

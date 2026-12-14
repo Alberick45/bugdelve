@@ -10,6 +10,7 @@ import { Editor } from './editor.js';
 import { Net } from './net.js';
 import { Lobby } from './lobby.js';
 import { ui, profile, fmtMs } from './ui.js';
+import { isTouch, touch, initTouch, initViewport } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -18,9 +19,9 @@ const SAVE_KEY = 'debugdepths.v1';
 // ───────────── renderer ─────────────
 const canvas = $('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setPixelRatio(Math.min(devicePixelRatio, isTouch ? 1.25 : 1.75));
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = !isTouch; // phones: skip shadow maps for speed
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.15;
@@ -30,7 +31,7 @@ const camera = new THREE.PerspectiveCamera(72, innerWidth / innerHeight, 0.08, 1
 scene.add(camera);
 const lantern = new THREE.PointLight(0xffe2b8, 14, 13, 1.6);
 lantern.position.set(0.15, -0.1, 0.1);
-lantern.castShadow = true;
+lantern.castShadow = !isTouch;
 lantern.shadow.mapSize.set(1024, 1024);
 lantern.shadow.bias = -0.002;
 lantern.shadow.normalBias = 0.03;
@@ -42,19 +43,31 @@ scene.add(hemi);
 
 const composer = new EffectComposer(
   renderer,
-  new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 })
+  new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: isTouch ? 0 : 4 })
 );
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.7, 0.82);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
-addEventListener('resize', () => {
+// Portrait phones need a taller vertical FOV so the view is not a narrow slit.
+function updateCamera() {
+  const a = innerWidth / innerHeight;
+  let v = 72;
+  if (a < 1.5) v = Math.min(95, Math.max(72, (2 * Math.atan(Math.tan((85 * Math.PI) / 360) / a) * 180) / Math.PI));
+  camera.fov = v;
+  camera.aspect = a;
+  camera.updateProjectionMatrix();
+}
+function onResize() {
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
-  camera.aspect = innerWidth / innerHeight;
-  camera.updateProjectionMatrix();
-});
+  updateCamera();
+}
+addEventListener('resize', onResize);
+addEventListener('orientationchange', () => setTimeout(onResize, 250));
+initViewport();
+updateCamera();
 
 // ───────────── python + editor + net ─────────────
 const runner = new PyRunner();
@@ -88,6 +101,7 @@ let plates = [];
 let target = null;
 
 function lockPointer() {
+  if (isTouch) return;
   try { const r = canvas.requestPointerLock?.(); if (r && r.catch) r.catch(() => {}); } catch {}
 }
 const persist = () => { try { localStorage.setItem(SAVE_KEY, JSON.stringify({ unlocked: game.unlocked })); } catch {} };
@@ -203,6 +217,7 @@ function startGame(idx) {
   showLevelCard(LEVELS[idx]);
   game.mode = 'play';
   if (!document.pointerLockElement) lockPointer();
+  if (isTouch && innerHeight > innerWidth && !startGame.tipped) { startGame.tipped = true; toast('Tip: rotate your phone for a wider view'); }
 }
 
 function goToMenu() {
@@ -294,7 +309,7 @@ function openEditor(mo) {
     },
     onClose: () => {
       if (game.mode === 'editor') game.mode = 'play';
-      if (game.mode === 'play') $('pause').classList.remove('hidden');
+      if (game.mode === 'play' && !isTouch) $('pause').classList.remove('hidden');
     },
   });
 }
@@ -473,7 +488,7 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 addEventListener('mousedown', (e) => {
-  if (e.target !== canvas) return;
+  if (e.target !== canvas || isTouch) return;
   if (game.mode === 'lobby' && !document.pointerLockElement) lockPointer();
   else if (game.mode === 'play' && document.pointerLockElement === canvas && e.button === 0 && target) interact();
 });
@@ -499,6 +514,28 @@ $('pause').addEventListener('click', () => {
   lockPointer();
 });
 
+function lookDelta(dx, dy) {
+  if (game.mode === 'play') {
+    player.yaw -= dx * 0.0048;
+    player.pitch = Math.max(-1.3, Math.min(1.3, player.pitch - dy * 0.0048));
+  } else if (game.mode === 'lobby') {
+    player.yaw -= dx * 0.0052;
+    player.pitch = Math.max(-1.1, Math.min(0.5, player.pitch + dy * 0.0052));
+  }
+}
+initTouch({
+  onLook: lookDelta,
+  onMenu: () => { if (game.mode === 'play') $('pause').classList.remove('hidden'); },
+});
+document.addEventListener('open-chat', () => ui.toggleChat(true));
+$('prompt').addEventListener('click', () => { if (isTouch && game.mode === 'play') interact(); });
+const fsBtn = $('btn-fs');
+if (!document.documentElement.requestFullscreen) fsBtn.style.display = 'none';
+fsBtn.addEventListener('click', () => {
+  const r = document.documentElement.requestFullscreen?.();
+  if (r && r.then) r.then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+});
+
 function interact() {
   if (!target) return;
   if (target.type === 'monster') openEditor(target.mo);
@@ -520,15 +557,16 @@ function movePlayer(dt) {
   if (keys.has('KeyA')) s -= 1;
   if (keys.has('ArrowLeft')) player.yaw += 1.8 * dt;
   if (keys.has('ArrowRight')) player.yaw -= 1.8 * dt;
-  if (f || s) {
-    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 6.2 : 3.6) * dt;
+  f += -touch.y; s += touch.x;
+  if (Math.hypot(f, s) > 0.12) {
     const len = Math.hypot(f, s);
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.sprint ? 6.2 : 3.6) * dt * Math.min(1, len);
     const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
     const dx = ((-sin * f + cos * s) / len) * speed;
     const dz = ((-cos * f - sin * s) / len) * speed;
     if (d.canStand(player.x + dx, player.z)) player.x += dx;
     if (d.canStand(player.x, player.z + dz)) player.z += dz;
-    player.bob += dt * (keys.has('ShiftLeft') ? 11 : 7.5);
+    player.bob += dt * (keys.has('ShiftLeft') || touch.sprint ? 11 : 7.5);
   }
 }
 
@@ -555,7 +593,7 @@ function updateTarget() {
   target = best;
   const p = $('prompt');
   if (best && game.mode === 'play') {
-    p.innerHTML = `<kbd>E</kbd>${best.text}`;
+    p.innerHTML = `<kbd>${isTouch ? 'TAP' : 'E'}</kbd>${best.text}`;
     p.classList.remove('hidden');
   } else p.classList.add('hidden');
   $('crosshair').classList.toggle('active', !!best);
@@ -596,6 +634,7 @@ function frame() {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, clock.getDelta());
   t += dt;
+  if (document.body.dataset.mode !== game.mode) document.body.dataset.mode = game.mode;
 
   if (game.mode === 'lobby') {
     let f = 0, s = 0;
@@ -605,7 +644,9 @@ function frame() {
     if (keys.has('KeyA')) s -= 1;
     if (keys.has('ArrowLeft')) player.yaw += 1.8 * dt;
     if (keys.has('ArrowRight')) player.yaw -= 1.8 * dt;
-    lobby.update(dt, t, { f, s, sprint: keys.has('ShiftLeft') || keys.has('ShiftRight'), yaw: player.yaw, pitch: player.pitch });
+    f += -touch.y; s += touch.x;
+    if (Math.hypot(f, s) < 0.12) { f = 0; s = 0; }
+    lobby.update(dt, t, { f, s, sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.sprint, yaw: player.yaw, pitch: player.pitch });
     if (!window.__noRender) composer.render();
     return;
   }

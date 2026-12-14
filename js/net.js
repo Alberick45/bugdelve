@@ -1,3 +1,4 @@
+import { WS_URL } from './config.js';
 // Thin WebSocket client with auto-reconnect and typed message handlers.
 export class Net {
   constructor() {
@@ -9,8 +10,9 @@ export class Net {
 
   connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const override = new URLSearchParams(location.search).get('ws') || WS_URL;
     try {
-      this.ws = new WebSocket(`${proto}://${location.host}/ws`);
+      this.ws = new WebSocket(override || `${proto}://${location.host}/ws`);
     } catch {
       setTimeout(() => this.connect(), 2000);
       return;

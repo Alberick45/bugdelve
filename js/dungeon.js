@@ -92,7 +92,9 @@ export function signTexture(text, color = '#ff5050') {
   const g = c.getContext('2d');
   g.fillStyle = '#0a0a0a'; g.fillRect(0, 0, 512, 128);
   g.strokeStyle = color; g.lineWidth = 6; g.strokeRect(6, 6, 500, 116);
-  g.fillStyle = color; g.font = 'bold 60px Consolas, monospace'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = color; g.textAlign = 'center'; g.textBaseline = 'middle';
+  let fs = 60;
+  for (; fs > 18; fs -= 2) { g.font = `bold ${fs}px Consolas, monospace`; if (g.measureText(text).width <= 470) break; }
   g.fillText(text, 256, 68);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;

@@ -1,7 +1,9 @@
 // The in-game code editor: textarea + syntax highlight overlay + line gutter + test runner UI.
+import { isTouch } from './touch.js';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const LH = 21, PAD = 12;
+const RUN_LABEL = isTouch ? 'Run & Test' : 'Run & Test (Ctrl+Enter)';
+const KEYS = ['Tab', '(', ')', '[', ']', '{', '}', ':', '"', "'", '=', '#', '_', '+', '-', '*', '/', '<', '>', ',', '.', '%', '\\', '!'];
 
 const KW = 'def|class|return|if|elif|else|for|while|in|not|and|or|is|import|from|as|try|except|finally|raise|with|pass|break|continue|lambda|None|True|False|yield|del|global|assert';
 const TOKEN = new RegExp(
@@ -22,6 +24,7 @@ function highlight(src) {
 export class Editor {
   constructor(runner) {
     this.runner = runner;
+    if (isTouch) { $('ed-close').textContent = 'Close'; $('ed-run').textContent = RUN_LABEL; }
     this.ta = $('code');
     this.hl = $('hl');
     this.gutter = $('gutter');
@@ -31,16 +34,52 @@ export class Editor {
     this.running = false;
     this.errorLine = null;
 
-    this.ta.addEventListener('input', () => { this.refresh(); this.onChange && this.onChange(this.ta.value); });
+    this.ta.addEventListener('input', (e) => {
+      // Some mobile keyboards send Enter without a keydown we can intercept: auto-indent after the fact.
+      if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') this.fixIndent();
+      this.refresh(); this.onChange && this.onChange(this.ta.value); });
     this.ta.addEventListener('scroll', () => this.syncScroll());
     this.ta.addEventListener('keydown', (e) => this.onKey(e));
     $('ed-run').addEventListener('click', () => this.run());
     $('ed-reset').addEventListener('click', () => this.reset());
     $('ed-hint').addEventListener('click', () => this.showHint());
     $('ed-close').addEventListener('click', () => this.close());
+    // Mission / Code tabs (compact layouts)
+    document.querySelectorAll('.ed-tabs button').forEach((b) => b.addEventListener('click', () => this.setTab(b.dataset.tab)));
+    // symbol bar for phones (no Tab, awkward punctuation)
+    const bar = $('keybar');
+    KEYS.forEach((k) => {
+      const b = document.createElement('button');
+      b.textContent = k === 'Tab' ? 'Tab' : k;
+      b.addEventListener('pointerdown', (e) => e.preventDefault()); // keep the textarea focused
+      b.addEventListener('click', () => this.insert(k === 'Tab' ? '    ' : k));
+      bar.appendChild(b);
+    });
     window.addEventListener('keydown', (e) => {
       if (this.open && e.key === 'Escape') { e.preventDefault(); this.close(); }
     });
+  }
+
+  setTab(tab) {
+    $('editor').dataset.tab = tab;
+    document.querySelectorAll('.ed-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
+    if (tab === 'code') this.refresh();
+  }
+
+  insert(text) {
+    const ta = this.ta, s = ta.selectionStart, e = ta.selectionEnd;
+    ta.setRangeText(text, s, e, 'end');
+    ta.focus();
+    ta.dispatchEvent(new Event('input'));
+  }
+
+  fixIndent() {
+    const ta = this.ta, s = ta.selectionStart, v = ta.value;
+    const prevStart = v.lastIndexOf('\n', s - 2) + 1;
+    const prev = v.slice(prevStart, s - 1);
+    let indent = prev.match(/^\s*/)[0];
+    if (/:\s*$/.test(prev)) indent += '    ';
+    if (indent) { ta.setRangeText(indent, s, s, 'end'); }
   }
 
   show(mo, opts) {
@@ -59,6 +98,8 @@ export class Editor {
     $('ed-fog').classList.toggle('hidden', !d.fog);
     $('ed-hintbox').classList.add('hidden');
     this.ta.value = opts.code;
+    this.setTab(this.seen ? 'code' : 'mission'); // first time: read the mission first
+    this.seen = true;
     this.renderTests(null);
     this.renderHeads();
     $('ed-console').textContent = d.fog
@@ -67,7 +108,7 @@ export class Editor {
     $('ed-status').textContent = opts.slain ? 'This bug is already squashed. You can still experiment.' : '';
     $('ed-status').className = 'status';
     this.refresh();
-    this.ta.focus();
+    if (!document.body.classList.contains('touch')) this.ta.focus(); // phones: do not pop the keyboard up immediately
     this.ta.setSelectionRange(0, 0);
     this.ta.scrollTop = 0;
   }
@@ -94,7 +135,10 @@ export class Editor {
     this.hl.scrollLeft = this.ta.scrollLeft;
     this.gutter.scrollTop = this.ta.scrollTop;
     if (this.errorLine) {
+      const cs = getComputedStyle(this.ta);
+      const LH = parseFloat(cs.lineHeight) || 21, PAD = parseFloat(cs.paddingTop) || 12;
       this.errline.style.display = 'block';
+      this.errline.style.height = `${LH}px`;
       this.errline.style.top = `${PAD + (this.errorLine - 1) * LH - this.ta.scrollTop}px`;
     } else this.errline.style.display = 'none';
   }
@@ -198,7 +242,7 @@ export class Editor {
     this.setErrorLine(null);
     const res = await this.runner.run(this.ta.value, this.mo.def.tests, 5000);
     btn.disabled = false;
-    btn.textContent = 'Run & Test (Ctrl+Enter)';
+    btn.textContent = RUN_LABEL;
     this.running = false;
     const con = $('ed-console');
     const st = $('ed-status');
@@ -228,6 +272,11 @@ export class Editor {
     if (firstErr) this.setErrorLine(firstErr.error.line);
     const errs = res.tests.filter((t) => t.error);
     if (errs.length) out += `\n${errs[0].error.type}${errs[0].error.line ? ' on line ' + errs[0].error.line : ''}: ${errs[0].error.msg}`;
+    const fails = res.tests.map((t, i) => [t, this.mo.def.tests[i]]).filter(([r]) => !r.pass && !r.error);
+    if (fails.length) {
+      out += '\n' + fails.slice(0, 3).map(([r, t]) => (t.hidden ? '✘ hidden test failed' : `✘ ${t.call}  expected ${t.raises || t.expect}, got ${r.got}`)).join('\n');
+      if (fails.length > 3) out += `\n… and ${fails.length - 3} more`;
+    }
     con.textContent = out.trim() || '(no output)';
     this.renderTests(res.tests);
     const passN = res.tests.filter((t) => t.pass).length;

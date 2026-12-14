@@ -1,0 +1,10 @@
+# Render Blueprint: one web service runs the game page AND the WebSocket server.
+services:
+  - type: web
+    name: bugdelve
+    runtime: node
+    plan: free            # free sleeps after ~15 min idle (rooms are lost); use "starter" for always-on
+    buildCommand: npm ci --omit=dev
+    startCommand: node server.js
+    healthCheckPath: /healthz
+    autoDeploy: true

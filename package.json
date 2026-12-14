@@ -1,7 +1,9 @@
 {
-  "name": "debug-depths",
+  "name": "bugdelve",
   "version": "0.1.0",
   "private": true,
+  "description": "Bugdelve: a multiplayer 3D dungeon crawler where you fix buggy Python to slay monsters.",
+  "engines": { "node": ">=18" },
   "type": "module",
   "scripts": {
     "start": "node server.js",

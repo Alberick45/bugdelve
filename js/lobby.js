@@ -21,7 +21,7 @@ function emblemTexture(color) {
   g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(0, 0, 10, 256); g.fillRect(118, 0, 10, 256);
   g.strokeStyle = '#ffd98a'; g.lineWidth = 5; g.strokeRect(14, 14, 100, 228);
   g.fillStyle = '#ffd98a'; g.font = 'bold 44px Consolas, monospace'; g.textAlign = 'center';
-  g.fillText('{ }', 64, 120); g.font = 'bold 20px Consolas, monospace'; g.fillText('DEBUG', 64, 170); g.fillText('DEPTHS', 64, 196);
+  g.fillText('{ }', 64, 120); g.font = 'bold 20px Consolas, monospace'; g.fillText('BUG', 64, 170); g.fillText('DELVE', 64, 196);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
@@ -328,7 +328,7 @@ export class Lobby {
       if (moving) {
         const sin = Math.sin(input.yaw), cos = Math.cos(input.yaw);
         const len = Math.hypot(f, s);
-        const sp = (input.sprint ? 6 : 3.6) * dt;
+        const sp = (input.sprint ? 6 : 3.6) * dt * Math.min(1, len);
         const dx = ((-sin * f + cos * s) / len) * sp, dz = ((-cos * f - sin * s) / len) * sp;
         if (this.canStand(me.x + dx, me.z)) me.x += dx;
         if (this.canStand(me.x, me.z + dz)) me.z += dz;
@@ -364,7 +364,7 @@ export class Lobby {
       const tgt = new THREE.Vector3(me.x, 1.55, me.z);
       const cp = Math.cos(input.pitch);
       const dir = new THREE.Vector3(-Math.sin(input.yaw) * cp, Math.sin(input.pitch), -Math.cos(input.yaw) * cp);
-      const pos = tgt.clone().addScaledVector(dir, -5.6);
+      const pos = tgt.clone().addScaledVector(dir, this.camera.aspect < 1 ? -8 : -5.6);
       pos.x = Math.max(LOBBY.x0 + 0.4, Math.min(LOBBY.x1 - 0.4, pos.x));
       pos.z = Math.max(LOBBY.z0 + 0.4, Math.min(LOBBY.z1 - 0.4, pos.z));
       pos.y = Math.max(0.5, Math.min(LOBBY.h - 0.5, pos.y));

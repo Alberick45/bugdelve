@@ -21,6 +21,7 @@ let selectedId = null;
 let knownRooms = new Set();
 let rooms = [];
 let online = false;
+let unread = 0;
 
 export const ui = {
   init(callbacks) {
@@ -72,6 +73,8 @@ export const ui = {
       const code = $('lp-code').textContent;
       (navigator.clipboard?.writeText(code) || Promise.resolve()).then(() => { $('btn-copy').textContent = 'Copied!'; setTimeout(() => ($('btn-copy').textContent = 'Copy'), 1200); });
     });
+    $('lp-toggle').addEventListener('click', () => this.toggleChat());
+    $('chat-in').addEventListener('focus', () => this.toggleChat(true));
     const chat = $('chat-in');
     chat.addEventListener('keydown', (e) => {
       e.stopPropagation();
@@ -146,9 +149,19 @@ export const ui = {
     $('lp-sub').textContent = `${room.floors} floors`;
     $('lp-code').textContent = room.code;
     $('chat-log').innerHTML = '';
+    unread = 0; $('lp-unread').classList.add('hidden'); $('lobby-panel').classList.remove('open');
     this.chat(null, null, 'Welcome! Share the code so friends can join.', true);
     this.setCountdown(null);
   },
+  /** Compact layouts: the waiting-room panel is a top sheet that expands to show players + chat. */
+  toggleChat(open) {
+    const p = $('lobby-panel');
+    const want = open === undefined ? !p.classList.contains('open') : open;
+    p.classList.toggle('open', want);
+    if (want) { unread = 0; $('lp-unread').classList.add('hidden'); const log = $('chat-log'); log.scrollTop = log.scrollHeight; }
+    if (open === true && document.body.classList.contains('touch') && !document.activeElement?.matches('input')) setTimeout(() => $('chat-in').focus(), 50);
+  },
+
   hideLobby() { $('lobby-panel').classList.add('hidden'); this.setCountdown(null); },
 
   renderPlayers(players, hostId, youId) {
@@ -169,6 +182,11 @@ export const ui = {
     else d.innerHTML = `<b style="color:${esc(color)}">${esc(name)}:</b> ${esc(text)}`;
     log.appendChild(d);
     log.scrollTop = log.scrollHeight;
+    if (!sys && !$('lobby-panel').classList.contains('open')) {
+      unread++;
+      const u = $('lp-unread');
+      u.textContent = unread; u.classList.remove('hidden');
+    }
   },
 
   setCountdown(n, isHost) {
@@ -185,6 +203,11 @@ export const ui = {
   // ───── in-dungeon leaderboard ─────
   showBoard(board, floors, youId, bugMax) {
     $('board').classList.remove('hidden');
+    if (document.body.classList.contains('compact') && board.length > 5) {
+      const me = board.find((e) => e.id === youId);
+      board = board.slice(0, 4);
+      if (me && !board.includes(me)) board.push(me);
+    }
     $('bd-rows').innerHTML = board.map((e) => {
       const frac = e.finished ? 1 : (e.level + Math.min(1, e.bugs / (bugMax(e.level) || 1))) / floors;
       const status = e.finished ? `✔ ${fmtMs(e.finishTime)}` : !e.connected ? 'left' : `F${e.level + 1}/${floors} · ${e.bugs} bug${e.bugs === 1 ? '' : 's'}`;
