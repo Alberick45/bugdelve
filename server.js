@@ -3,6 +3,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import zlib from 'node:zlib';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 
@@ -20,6 +22,18 @@ const types = {
   '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.wasm': 'application/wasm', '.zip': 'application/zip',
 };
 // Only these are public (keeps tools/solutions*.mjs, node_modules and the server source private).
+const gzip = promisify(zlib.gzip);
+const COMPRESSIBLE = new Set(['.html', '.js', '.mjs', '.css', '.json', '.wasm']);
+const cache = new Map(); // file -> { mtime, etag, raw, gz }  (assets are ~15 MB total, kept in RAM)
+async function load(file) {
+  const st = await fs.promises.stat(file);
+  let c = cache.get(file);
+  if (!c || c.mtime !== st.mtimeMs) {
+    c = { mtime: st.mtimeMs, etag: `\"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}\"`, raw: await fs.promises.readFile(file), gz: null };
+    cache.set(file, c);
+  }
+  return c;
+}
 const PUBLIC = [/^\/$/, /^\/index\.html$/, /^\/style\.css$/, /^\/js\//, /^\/vendor\//];
 
 const server = http.createServer((req, res) => {
@@ -35,11 +49,31 @@ const server = http.createServer((req, res) => {
     res.writeHead(404).end('Not found');
     return;
   }
-  fs.readFile(file, (err, data) => {
-    if (err) return res.writeHead(404).end('Not found');
-    res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
-    res.end(data);
-  });
+  load(file)
+    .then(async (c) => {
+      if (req.headers['if-none-match'] === c.etag) {
+        res.writeHead(304, { ETag: c.etag });
+        return res.end();
+      }
+      const ext = path.extname(file);
+      const headers = {
+        'Content-Type': types[ext] || 'application/octet-stream',
+        // vendor files never change: cache for a week. Everything else revalidates with the ETag (cheap 304).
+        'Cache-Control': p.startsWith('/vendor/') ? 'public, max-age=604800' : 'no-cache',
+        ETag: c.etag,
+        Vary: 'Accept-Encoding',
+      };
+      let body = c.raw;
+      if (COMPRESSIBLE.has(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+        c.gz ||= await gzip(c.raw, { level: 6 }); // compressed once, then served from memory
+        body = c.gz;
+        headers['Content-Encoding'] = 'gzip';
+      }
+      headers['Content-Length'] = body.length;
+      res.writeHead(200, headers);
+      res.end(body);
+    })
+    .catch(() => res.writeHead(404).end('Not found'));
 });
 
 // ───────────────────────── multiplayer state ─────────────────────────
