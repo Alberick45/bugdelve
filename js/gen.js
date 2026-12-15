@@ -204,3 +204,18 @@ export function buildDungeon({ seed, floors }) {
   }
   return out;
 }
+/**
+ * Endless mode: floors are generated one at a time, forever. Difficulty ramps up slowly (tier 5 from about floor 13),
+ * and from floor 10 on bosses carry an extra bug or two.
+ */
+export function endlessGenerator(seed) {
+  const used = { entries: new Set(), variants: new Set() };
+  return (i) => {
+    const r = makeRng(hashSeed(seed, 'endless', i));
+    const k = Math.min(9, Math.floor(i * 0.72));
+    const lvl = genLevel(r, k, 10, used);
+    lvl.id = i + 1;
+    lvl.subtitle = `Floor ${i + 1} · ${lvl.subtitle.split('·')[1]?.trim() || ''}`;
+    return lvl;
+  };
+}

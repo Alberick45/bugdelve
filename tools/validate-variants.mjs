@@ -67,6 +67,19 @@ for (let s = 1; s <= DUNGEONS; s++) {
     }
   });
 }
+// endless mode: 25 floors of a few seeds are solvable too
+for (let s = 1; s <= 3; s++) {
+  const next = gen.endlessGenerator(s * 104729);
+  for (let i = 0; i < 25; i++) {
+    const lvl = next(i);
+    for (const m of [...lvl.monsters, lvl.boss]) {
+      monsters++;
+      const buggy = run(m.code, m.tests), fixed = run(m.fixed, m.tests);
+      if (!(buggy.load_error || buggy.tests.some((t) => !t.pass))) fail(`endless seed ${s} floor ${i + 1} ${m.id}: buggy passes`);
+      if (fixed.load_error || fixed.tests.some((t) => !t.pass)) fail(`endless seed ${s} floor ${i + 1} ${m.id}: fixed fails`);
+    }
+  }
+}
 const distinct = new Set();
 for (let s = 1; s <= 30; s++) distinct.add(JSON.stringify(gen.buildDungeon({ seed: s, floors: 5 }).map((l) => l.name + l.monsters.map((m) => m.name + m.code.length).join())));
 console.log(`${checks} bank combinations + ${DUNGEONS} dungeons (${monsters} generated monsters/bosses) checked; ${distinct.size}/30 distinct 5-floor dungeons`);

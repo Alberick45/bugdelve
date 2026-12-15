@@ -55,9 +55,19 @@ creature dies. A floor is one long hall guarded by three small bugs, a gate, and
 | 9 | Canyon of Closures | generators, decorators, running totals (fog), compose/memoize/group_by/take_while |
 | 10 | The Core | binary search, anagrams, Roman numerals (fog), primes/fizzbuzz/gcd/top words/brackets |
 
-## Solo practice
-From the menu choose **Solo practice** (floors 1 to 5). Floors unlock as you clear them; progress is saved in your
-browser (`localStorage`). No network is needed beyond loading the page.
+## Solo play
+**Solo play** on the menu offers three modes (no network needed beyond loading the page):
+
+| Mode | What it is |
+|---|---|
+| **Quick Delve** | A fresh random dungeon of 5-10 floors. Bonus basketball rounds optional. |
+| **Daily Dungeon** | The same 7-floor dungeon for everybody today (seeded by the date). Chase your best score. |
+| **Endless Descent** | No bottom. 3 hearts, each wraith hit costs one, difficulty keeps climbing. How deep can you get? |
+
+**Scoring:** 100 per small bug and 300 per boss (+100 per boss head), multiplied by a **combo** (x1 to x3) when you
+kill things within 45 seconds of each other. A wraith hit costs 50 points and breaks your combo. At the end of each
+floor a **summary** awards up to 3 stars: finished under par time, took no hits, used no hints. Each star is +100 and
+faster-than-par earns a time bonus. Personal bests (per floor count, per day, deepest endless floor) are saved in your browser.
 
 ## Multiplayer
 

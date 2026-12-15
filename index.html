@@ -22,6 +22,7 @@
   <div id="hud" class="hidden">
     <div class="hud-box" id="hud-level"></div>
     <div class="hud-box" id="hud-pips"></div>
+    <div class="hud-box hidden" id="hud-solo"></div>
     <div class="hud-box" id="hud-progress"></div>
     <div class="hud-box" id="hud-clues"></div>
   </div>
@@ -53,6 +54,48 @@
     <button id="tb-chat" class="tbtn">CHAT</button>
   </div>
 
+  <!-- ───────── solo play ───────── -->
+  <div id="solo" class="overlay hidden">
+    <div class="panel solo-panel">
+      <h2>Solo play</h2>
+      <div class="solo-cards">
+        <div class="scard">
+          <h3>Quick Delve</h3>
+          <p>A fresh random dungeon at your own pace. Score points, chain combos, earn stars on every floor.</p>
+          <label>Floors: <b id="sq-val">5</b></label>
+          <input id="sq-floors" type="range" min="5" max="10" value="5" />
+          <label class="chk"><input type="checkbox" id="sq-bonus" checked /> Bonus basketball rounds</label>
+          <div class="rec" id="rec-quick"></div>
+          <button id="sq-go" class="primary">Start</button>
+        </div>
+        <div class="scard">
+          <h3>Daily Dungeon</h3>
+          <p id="sd-date"></p>
+          <p>The same 7-floor dungeon for everyone today. Beat your best score, come back tomorrow for a new one.</p>
+          <div class="rec" id="rec-daily"></div>
+          <button id="sd-go" class="primary">Play today's dungeon</button>
+        </div>
+        <div class="scard">
+          <h3>Endless Descent</h3>
+          <p>No bottom. You have 3 hearts and every glitch wraith that touches you costs one. How deep can you go?</p>
+          <div class="rec" id="rec-endless"></div>
+          <button id="se-go" class="primary">Descend</button>
+        </div>
+      </div>
+      <button id="solo-close" class="ghost">Back</button>
+    </div>
+  </div>
+
+  <div id="floorsum" class="overlay hidden">
+    <div class="panel small fs">
+      <div class="fs-title" id="fs-title">FLOOR CLEARED</div>
+      <div class="fs-stars" id="fs-stars"></div>
+      <div id="fs-rows"></div>
+      <div class="fs-total">SCORE <b id="fs-score">0</b></div>
+      <button id="fs-go" class="primary">Continue</button>
+    </div>
+  </div>
+
   <div id="pause" class="overlay hidden">
     <div class="panel small">
       <h2>Menu</h2>
@@ -82,8 +125,7 @@
         <div id="swatches"></div>
         <button id="btn-create" class="primary" disabled>Create Dungeon</button>
         <div class="solo">
-          <button id="btn-solo">Solo practice (5 floors)</button>
-          <div id="levelselect"></div>
+          <button id="btn-solo">Solo play</button>
         </div>
         <button id="btn-fs" class="only-touch">Fullscreen</button>
         <div id="net-status" class="net">Connecting…</div>
@@ -153,8 +195,9 @@
 
   <div id="victory" class="overlay hidden">
     <div class="panel">
-      <div class="logo">YOU <span>DELVED</span> TO THE CORE</div>
+      <div class="logo" id="vic-title">YOU <span>DELVED</span> TO THE CORE</div>
       <p class="tag" id="vic-stats"></p>
+      <div class="vic-rec" id="vic-rec"></div>
       <div class="menu"><button id="btn-again" class="primary">Back to menu</button></div>
     </div>
   </div>

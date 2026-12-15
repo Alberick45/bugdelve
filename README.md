@@ -25,6 +25,7 @@ code, and race friends 5 to 10 floors down. Works in the browser, on phones too.
 - **Never logged out:** close the tab, reload or lose Wi-Fi and you (and the host) are put straight back in your
   dungeon, with your floor, slain bugs and code restored.
 - **Tap straight on creatures** on a phone: if far, your character walks there first.
+- **Solo play:** Quick Delve, a seeded Daily Dungeon and Endless Descent (hearts), with scores, combos, per-floor stars and saved personal bests.
 - **Learn Python in the waiting room:** 28 clickable books on the shelves, each with runnable examples and a bug-avoiding tip.
 - **More action:** glitch wraiths to shoot, power-up orbs, a roaring boss, and an optional **basketball bonus court** between floors that earns power-ups.
 - **Chat stays on during runs**, animated floor intros / descending elevator / live leaderboard, and a deliberate pause menu with a red, confirmed *Leave*.

@@ -3,7 +3,7 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { buildDungeon, hashSeed } from './gen.js';
+import { buildDungeon, hashSeed, endlessGenerator } from './gen.js';
 import { audio } from './audio.js';
 import { Learn } from './learn.js';
 import { Bonus } from './bonus.js';
@@ -98,7 +98,7 @@ function hurtFlash(css) {
 }
 const action = new Action({
   sfx: (n) => audio.play(n),
-  hit: () => {},
+  hit: () => onPlayerHit(),
   orb: (type) => onOrb(type),
   shake: (v) => { if (game.dungeon) game.dungeon.state.shake = Math.max(game.dungeon.state.shake, v); },
   flash: hurtFlash,
@@ -114,6 +114,8 @@ const game = {
   multi: false,
   levels: [],
   seed: 0,
+  solo: null,
+  endless: null,
   modal: false,
   chatOpen: false,
   carry: null,
@@ -203,9 +205,12 @@ function unloadDungeon() {
   plates = [];
 }
 
+const floorsLabel = () => (game.floors > 99 ? '∞' : game.floors);
 function loadLevel(idx) {
   unloadDungeon();
   autoWalk = null;
+  if (game.endless && !game.levels[idx]) game.levels[idx] = game.endless(idx);
+  if (game.solo) { game.solo.floorHits = 0; game.solo.floorStart = performance.now(); }
   const level = game.levels[idx];
   game.levelIndex = idx;
   const th = level.theme;
@@ -298,8 +303,8 @@ function restoreFloor(snap) {
 function showLevelCard(level) {
   const n = game.levelIndex + 1;
   $('lc-n').textContent = String(n);
-  $('lc-of').textContent = `/ ${game.floors}`;
-  $('lc-pips').innerHTML = Array.from({ length: game.floors }, (_, i) => `<i class="${i < n - 1 ? 'done' : i === n - 1 ? 'cur' : ''}" style="animation-delay:${0.3 + i * 0.07}s"></i>`).join('');
+  $('lc-of').textContent = `/ ${floorsLabel()}`;
+  $('lc-pips').innerHTML = Array.from({ length: game.floors > 12 ? 0 : game.floors }, (_, i) => `<i class="${i < n - 1 ? 'done' : i === n - 1 ? 'cur' : ''}" style="animation-delay:${0.3 + i * 0.07}s"></i>`).join('');
   $('lc-sub').textContent = level.subtitle;
   $('lc-name').innerHTML = [...level.name].map((ch, i) => `<span style="animation-delay:${0.9 + i * 0.04}s">${ch === ' ' ? '&nbsp;' : ch.replace('&', '&amp;')}</span>`).join('');
   $('lc-intro').textContent = level.intro;
@@ -326,8 +331,9 @@ function updateHud() {
   if (updateHud.fkey !== fkey) {
     const first = updateHud.fkey === undefined;
     updateHud.fkey = fkey;
-    $('hud-level').innerHTML = `<span class="fl-word">FLOOR</span><span class="fl-n ${first ? '' : 'flip'}">${game.levelIndex + 1}</span><span class="fl-of">/${game.floors}</span>${level.name.replace(/&/g, '&amp;')}`;
-    $('hud-pips').innerHTML = Array.from({ length: game.floors }, (_, i) => `<i class="${i < game.levelIndex ? 'done' : i === game.levelIndex ? 'cur' : ''}"></i>`).join('');
+    $('hud-level').innerHTML = `<span class="fl-word">FLOOR</span><span class="fl-n ${first ? '' : 'flip'}">${game.levelIndex + 1}</span><span class="fl-of">/${floorsLabel()}</span>${level.name.replace(/&/g, '&amp;')}`;
+    $('hud-pips').classList.toggle('hidden', game.floors > 12);
+    $('hud-pips').innerHTML = Array.from({ length: game.floors > 12 ? 0 : game.floors }, (_, i) => `<i class="${i < game.levelIndex ? 'done' : i === game.levelIndex ? 'cur' : ''}"></i>`).join('');
   }
   const done = level.monsters.filter((m) => ls.slain.has(m.id)).length;
   const boss = ls.slain.has(level.boss.id);
@@ -373,10 +379,125 @@ function startGame(idx, snap) {
   if (isTouch && innerHeight > innerWidth && !startGame.tipped) { startGame.tipped = true; toast('Tip: rotate your phone for a wider view'); }
 }
 
-function startSolo(idx) {
+// ───────────── solo play: Quick Delve, Daily Dungeon, Endless Descent ─────────────
+const REC_KEY = 'bugdelve.records';
+const records = (() => { try { return JSON.parse(localStorage.getItem(REC_KEY)) || {}; } catch { return {}; } })();
+const saveRecords = () => { try { localStorage.setItem(REC_KEY, JSON.stringify(records)); } catch {} };
+const todayKey = () => new Date().toISOString().slice(0, 10);
+const fmtN = (n) => Math.round(n).toLocaleString('en-US');
+
+function openSolo() {
+  const r = records;
+  const q = (r.quick || {})[$('sq-floors').value];
+  $('rec-quick').innerHTML = q ? `Best for ${$('sq-floors').value} floors: <b>${fmtN(q.score)}</b> · ${q.stars}★` : 'No record yet for this length';
+  const d = (r.daily || {})[todayKey()];
+  $('sd-date').innerHTML = `<b>${todayKey()}</b>`;
+  $('rec-daily').innerHTML = d ? `Today's best: <b>${fmtN(d.score)}</b> · ${d.stars}★` : 'Not played today';
+  const e = r.endless;
+  $('rec-endless').innerHTML = e ? `Deepest: floor <b>${e.floor}</b> · best score <b>${fmtN(e.score)}</b>` : 'No record yet';
+  $('solo').classList.remove('hidden');
+}
+
+function startSoloRun(mode) {
+  $('solo').classList.add('hidden');
   game.multi = false; game.room = null;
-  setDungeon(randomSeed(), 5);
-  startGame(idx);
+  game.solo = { mode, score: 0, combo: 1, lastKill: 0, hearts: 3, hits: 0, floorHits: 0, stars: 0, floorsDone: 0, bonus: mode === 'quick' ? $('sq-bonus').checked : true, floors: 0, key: '' };
+  game.endless = null;
+  if (mode === 'endless') {
+    const seed = randomSeed();
+    unloadDungeon(); clearTextureCache();
+    game.seed = seed; game.floors = 1e9; game.levels = []; game.endless = endlessGenerator(seed);
+  } else if (mode === 'daily') {
+    game.solo.floors = 7; game.solo.key = todayKey();
+    setDungeon(hashSeed('daily', todayKey()), 7);
+  } else {
+    game.solo.floors = Number($('sq-floors').value);
+    setDungeon(randomSeed(), game.solo.floors);
+  }
+  startGame(0);
+  updateSoloHud();
+}
+
+function updateSoloHud() {
+  const s = game.solo, el = $('hud-solo');
+  el.classList.toggle('hidden', !s);
+  if (!s) return;
+  const hearts = s.mode === 'endless' ? ` · <span class="hearts">${'♥'.repeat(Math.max(0, s.hearts))}${'♡'.repeat(Math.max(0, 3 - s.hearts))}</span>` : '';
+  const html = `SCORE <b>${fmtN(s.score)}</b>${s.combo > 1 ? ` · <span class="combo">x${s.combo}</span>` : ''}${hearts}`;
+  if (el.innerHTML !== html) { el.innerHTML = html; el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); }
+}
+
+/** points for a kill; kills within 45 s of each other build a combo (x1 to x3) */
+function soloAward(base, bump) {
+  const s = game.solo; if (!s) return;
+  const now = performance.now();
+  if (bump) s.combo = now - s.lastKill < 45000 ? Math.min(3, s.combo + 1) : 1;
+  if (bump) s.lastKill = now;
+  const pts = base * s.combo;
+  s.score += pts;
+  toast(`+${pts}${s.combo > 1 ? `  (combo x${s.combo})` : ''}`, 'good');
+  updateSoloHud();
+}
+
+function onPlayerHit() {
+  const s = game.solo; if (!s) return;
+  s.floorHits++; s.hits++; s.combo = 1;
+  s.score = Math.max(0, s.score - 50);
+  if (s.mode === 'endless') {
+    s.hearts--;
+    if (s.hearts <= 0) { updateSoloHud(); setTimeout(() => endSolo('over'), 700); return; }
+    toast(`Heart lost! ${s.hearts} left`);
+  }
+  updateSoloHud();
+}
+
+function showFloorSummary(done) {
+  const s = game.solo, ls = game.ls, idx = game.levelIndex;
+  const time = (performance.now() - s.floorStart) / 1000;
+  const par = 130 + 18 * Math.min(idx, 9);
+  const fast = time <= par, clean = s.floorHits === 0, noHint = ls.hints === 0;
+  const stars = [fast, clean, noHint].filter(Boolean).length;
+  const timeBonus = Math.max(0, Math.round((par * 1.6 - time) * 2));
+  const starBonus = stars * 100;
+  s.score += timeBonus + starBonus; s.stars += stars; s.floorsDone++;
+  updateSoloHud();
+  $('fs-title').textContent = `FLOOR ${idx + 1} CLEARED`;
+  $('fs-stars').innerHTML = [fast, clean, noHint].map((ok, i) => `<span class="${ok ? 'on' : ''}" style="animation-delay:${0.5 + i * 0.35}s">★</span>`).join('');
+  const row = (ok, label, val, i) => `<div class="fsr ${ok ? 'ok' : 'no'}" style="animation-delay:${0.2 + i * 0.12}s"><span>${ok ? '★' : '☆'} ${label}</span><b>${val}</b></div>`;
+  $('fs-rows').innerHTML = row(fast, `Time ${fmtTime(time)} (par ${fmtTime(par)})`, `+${fmtN(timeBonus)}`, 0)
+    + row(clean, clean ? 'No hits taken' : `${s.floorHits} hit${s.floorHits > 1 ? 's' : ''} taken`, clean ? '+100' : '+0', 1)
+    + row(noHint, noHint ? 'No hints used' : `${ls.hints} hint${ls.hints > 1 ? 's' : ''} used`, noHint ? '+100' : '+0', 2);
+  const f = $('fs-score');
+  f.textContent = fmtN(s.score - timeBonus - starBonus);
+  $('floorsum').classList.remove('hidden');
+  $('fade').classList.remove('on');
+  audio.play('pass');
+  setTimeout(() => { countUp(f, s.score, 900, fmtN); audio.play('powerup'); }, 900);
+  if (stars === 3) setTimeout(() => confetti(2500, 0.7), 1000);
+  $('fs-go').onclick = () => { $('floorsum').classList.add('hidden'); done(); };
+}
+
+function endSolo(kind) {
+  const s = game.solo; if (!s || game.mode === 'victory') return;
+  game.mode = 'victory';
+  autoWalk = null; editor.open && editor.close();
+  document.exitPointerLock?.();
+  setPlayUi(false);
+  $('fade').classList.remove('on'); $('floorsum').classList.add('hidden'); $('descend').classList.add('hidden');
+  const floorReached = game.levelIndex + 1;
+  let rec = false;
+  if (s.mode === 'quick') { const q = (records.quick ||= {}); const old = q[s.floors]; if (!old || s.score > old.score) { q[s.floors] = { score: s.score, stars: s.stars }; rec = true; } }
+  else if (s.mode === 'daily') { const d = (records.daily ||= {}); const old = d[s.key]; if (!old || s.score > old.score) { d[s.key] = { score: s.score, stars: s.stars }; rec = true; } }
+  else { const old = records.endless; if (!old || floorReached > old.floor || (floorReached === old.floor && s.score > old.score)) { records.endless = { floor: floorReached, score: s.score }; rec = true; } else if (s.score > old.score) records.endless = { ...old, score: s.score }; }
+  saveRecords();
+  $('vic-title').innerHTML = kind === 'win' ? 'YOU <span>DELVED</span> TO THE CORE' : 'RUN <span>OVER</span>';
+  $('vic-stats').textContent = s.mode === 'endless'
+    ? `You reached floor ${floorReached} · score ${fmtN(s.score)} · ${s.stars}★`
+    : `Score ${fmtN(s.score)} · ${s.stars}★ · time ${fmtTime(game.run.time)} · hints ${game.run.hints}`;
+  $('vic-rec').innerHTML = rec ? '<b class="newbest">NEW PERSONAL BEST!</b>' : '';
+  $('victory').classList.remove('hidden');
+  audio.play(kind === 'win' ? 'finish' : 'fail');
+  if (rec || kind === 'win') confetti(5000, 1.4);
 }
 
 function goToMenu() {
@@ -396,6 +517,8 @@ function goToMenu() {
   setPlayUi(false);
   if (lobby.active) lobby.exit();
   game.multi = false; game.room = null; game.floors = 5;
+  game.solo = null; game.endless = null; updateSoloHud();
+  $('solo').classList.add('hidden'); $('floorsum').classList.add('hidden');
   game.mp = { board: [], startedAt: 0, finished: false, over: false };
   outbox.length = 0;
   clearRun();
@@ -414,6 +537,7 @@ function slayMonster(mo) {
   d.slay(mo);
   ls.slain.add(mo.def.id);
   audio.play(mo.isBoss ? 'boss' : 'slay');
+  if (game.solo) soloAward(mo.isBoss ? 300 : 100, true);
   if (!mo.isBoss) {
     toast(`Bug squashed: ${mo.def.name}`, 'good');
     const done = level.monsters.filter((m) => ls.slain.has(m.id)).length;
@@ -476,6 +600,7 @@ function openEditor(mo) {
             game.dungeon.killHead(g);
             audio.play('head');
             toast(`Head destroyed: ${mo.def.headNames[g]}`, 'good');
+            if (game.solo) soloAward(100, false);
           }
         }
         reportProgress();
@@ -506,7 +631,7 @@ function takeClue(c) {
   updateHud();
 }
 
-const bonusOn = () => !game.multi || !game.room || game.room.bonus !== false;
+const bonusOn = () => (game.solo ? game.solo.bonus : !game.room || game.room.bonus !== false);
 
 function descend() {
   if (game.mode !== 'play') return;
@@ -514,6 +639,11 @@ function descend() {
   autoWalk = null;
   audio.play('descend');
   game.run.time += (performance.now() - game.ls.start) / 1000;
+  if (game.solo) { document.exitPointerLock?.(); showFloorSummary(proceedDescend); } else proceedDescend();
+}
+
+function proceedDescend() {
+  if (game.mode !== 'transition') return;
   if (game.levelIndex >= game.floors - 1) {
     $('fade').classList.add('on');
     setTimeout(() => {
@@ -529,10 +659,7 @@ function descend() {
         const me = game.mp.board.find((e) => e.id === game.youId);
         if (me && me.rank === 1) confetti(5000, 1.4);
       } else {
-        game.mode = 'victory';
-        $('vic-stats').textContent = `Total time ${fmtTime(game.run.time)} · Hints used ${game.run.hints}`;
-        $('victory').classList.remove('hidden');
-        confetti(5500, 1.6);
+        endSolo('win');
       }
     }, 900);
     return;
@@ -766,7 +893,7 @@ ui.init({
   library: () => learn.openLibrary(),
   rules: () => learn.openRules(),
   join: (roomId, code) => net.send('join', { roomId, code }),
-  solo: (idx) => startSolo(idx),
+  solo: () => openSolo(),
   start: () => net.send('start'),
   cancel: () => net.send('cancel'),
   leave: () => askLeave(),
@@ -775,16 +902,11 @@ ui.init({
 });
 ui.setOnline(false);
 
-// solo level select
-const lsEl = $('levelselect');
-for (let i = 0; i < 5; i++) {
-  const b = document.createElement('button');
-  b.textContent = String(i + 1);
-  b.title = `Solo: start at floor ${i + 1}`;
-  b.disabled = i >= game.unlocked;
-  b.addEventListener('click', () => startSolo(i));
-  lsEl.appendChild(b);
-}
+$('sq-floors').addEventListener('input', () => { $('sq-val').textContent = $('sq-floors').value; openSolo(); });
+$('sq-go').addEventListener('click', () => startSoloRun('quick'));
+$('sd-go').addEventListener('click', () => startSoloRun('daily'));
+$('se-go').addEventListener('click', () => startSoloRun('endless'));
+$('solo-close').addEventListener('click', () => $('solo').classList.add('hidden'));
 $('btn-again').addEventListener('click', () => goToMenu());
 // ── pause menu, mouse-free hint and leave confirmation (leaving is never one accidental click) ──
 function confirmBox(title, msg, yes, fn) {
