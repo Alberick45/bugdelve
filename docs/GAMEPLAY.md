@@ -102,6 +102,36 @@ results screen, which keeps updating until everyone has finished or left. **Back
 - Leaving mid-race marks you as "left" on the board; if everyone finished or left the run ends and the dungeon closes.
 - Floors cannot be skipped; progress is reported by each client (see Known limits in the README).
 
+## The waiting-room library and rules
+The guild hall is also a study room. The **bookshelves** hold 28 clickable Python books (variables, strings, loops, slicing,
+dicts, default arguments, try/except, classes, generators, decorators, recursion...). Walk up to one (its title floats above
+it) and press **E**, click it, or tap it. Each lesson has a short explanation, **editable code you can run** right there, and a
+"Remember" tip about the bugs it causes in the dungeon. The **board on the east wall** (and the Rules button in the panel)
+shows the full how-to-play. Books you opened get a check mark in the Library list.
+
+## Action in the halls
+- **Glitch wraiths** (glowing words like `404`, `NaN`) drift toward you. Shoot them with **debug bolts**: `Space` or left click
+  on desktop, the **FIRE** button or a tap on empty space on a phone. If one touches you you are slowed for 2 seconds.
+- They drop **power-up orbs**, and a few float in every hall: **Haste** (faster), **Shield** (blocks one hit), **Insight**
+  (reveals every clue scroll on the floor).
+- Creatures rear up and hiss when you get close; the boss roars when you enter its room.
+
+## Bonus court (between floors)
+After a boss dies and you take the portal, you may play a 25 second **basketball shootout**: swipe or drag up on the ball
+(longer = more power; the green mark on the meter is the sweet spot) and sideways to aim. The hoop moves and changes
+distance as you score; each basket adds 1.5 s. Rewards: 1 basket = Haste, 2 = Shield, 3 = Insight, 5 = a longer Haste.
+They carry to the next floor. **Skip** any time; the race clock keeps running. Hosts can turn bonus rounds off when creating
+the dungeon.
+
+## Chat during a run
+In multiplayer the chat stays on screen: recent messages fade in at the bottom-left. Press **Enter** (desktop) or the **CHAT**
+button (phone) to type. It is hidden only while the code editor or the bonus court is open.
+
+## Pause menu, free mouse, leaving
+`Esc` releases the mouse so you can click things (chat, sound button, leaderboard) without opening a blocking menu; a small
+bar says "Mouse is free, click the game to continue" with a **Menu** button. Press `Esc` again (or the Menu button) for the
+menu. **Leave dungeon** is red, separated from Resume, and always asks for confirmation.
+
 ## Tap straight on things (phones)
 You do not need the TAP button: **tap a creature, scroll or portal in the 3D view**. If it is close you interact right
 away; if it is far, your character walks to it first and then opens it (touch the joystick to cancel).

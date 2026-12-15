@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { makeSurface, makeGlowTexture } from './textures.js';
 import { signTexture, swirlTexture } from './dungeon.js';
+import { LESSONS } from './lessons.js';
 
 export const LOBBY = { x0: -13, x1: 13, z0: -10, z1: 10, h: 7.5 };
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -24,6 +25,23 @@ function emblemTexture(color) {
   g.fillText('{ }', 64, 120); g.font = 'bold 20px Consolas, monospace'; g.fillText('BUG', 64, 170); g.fillText('DELVE', 64, 196);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function rulesTexture() {
+  const c = document.createElement('canvas');
+  c.width = 1024; c.height = 512;
+  const g = c.getContext('2d');
+  g.fillStyle = '#e8d3a0'; g.fillRect(0, 0, 1024, 512);
+  g.strokeStyle = '#6a4a22'; g.lineWidth = 10; g.strokeRect(10, 10, 1004, 492);
+  g.fillStyle = '#5a1f1f'; g.font = 'bold 64px Georgia, serif'; g.textAlign = 'center';
+  g.fillText('HOW TO PLAY', 512, 96);
+  g.fillStyle = '#3a2a14'; g.font = '36px Georgia, serif'; g.textAlign = 'left';
+  ['1. Every monster is broken Python.', '2. Fix the code. Pass the tests.', '3. Squash 3 bugs, open the boss gate.', '4. Slay the boss, take the portal.', '5. First to the bottom wins.'].forEach((s, i) => g.fillText(s, 70, 170 + i * 56));
+  g.fillStyle = '#5a1f1f'; g.font = 'bold 34px Georgia, serif'; g.textAlign = 'center';
+  g.fillText('click me for the full rules  ·  read the books to learn Python', 512, 478);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
 
@@ -166,7 +184,9 @@ function buildHall(renderer) {
     obstacles.push({ x, z, r: 1.35 });
   });
 
-  // bookshelves (west wall) and quest board (east wall)
+  // ── library: bookshelves along the west wall; every titled book is a clickable Python lesson ──
+  const pickables = [];
+  const lessonBooks = [];
   for (let i = 0; i < 3; i++) {
     const z = -6 + i * 4.6;
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.8, 4.2, 3.2), wood); shelf.position.set(L.x0 + 0.5, 2.1, z); shelf.castShadow = true; root.add(shelf);
@@ -177,12 +197,32 @@ function buildHall(renderer) {
     }
     obstacles.push({ x: L.x0 + 0.9, z, r: 1.7 });
   }
-  const board = new THREE.Mesh(new THREE.BoxGeometry(0.15, 3, 6), wood); board.position.set(L.x1 - 0.2, 2.4, 0); root.add(board);
-  for (let i = 0; i < 9; i++) {
-    const note = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.9), new THREE.MeshStandardMaterial({ color: new THREE.Color().setHSL(0.1 + Math.random() * 0.05, 0.4, 0.75), roughness: 1 }));
-    note.rotation.y = -Math.PI / 2; note.rotation.z = rand(-0.2, 0.2);
-    note.position.set(L.x1 - 0.3, 1.4 + (i % 3) * 0.9, -2 + Math.floor(i / 3) * 2); root.add(note);
-  }
+  LESSONS.forEach((lesson, idx) => {
+    const shelf = idx % 3, k = Math.floor(idx / 3);
+    const r = 1 + (k % 3), slot = 1 + 3 * Math.floor(k / 3);
+    const z = -6 + shelf * 4.6 - 1.4 + slot * 0.25;
+    const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(lesson.color), roughness: 0.55, emissive: new THREE.Color(lesson.color), emissiveIntensity: 0.12 });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xe8c872, roughness: 0.4, metalness: 0.6 });
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.78, 0.46), mat);
+    const band1 = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.05, 0.47), gold); band1.position.y = 0.2;
+    const band2 = band1.clone(); band2.position.y = -0.2;
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), gold); dot.position.set(0.29, 0.0, 0);
+    g.add(body, band1, band2, dot);
+    g.position.set(L.x0 + 1.0, 0.5 + r * 1.0 + 0.39, z + 0.1);
+    root.add(g);
+    body.userData.pick = { type: 'book', lesson };
+    pickables.push(body);
+    lessonBooks.push({ lesson, mat, g, baseX: g.position.x, body, pos: g.position, hot: 0 });
+  });
+
+  // ── "How to play" board on the east wall ──
+  const board = new THREE.Mesh(new THREE.BoxGeometry(0.15, 3.4, 6.4), wood); board.position.set(L.x1 - 0.2, 2.5, 0); root.add(board);
+  const rules = new THREE.Mesh(new THREE.PlaneGeometry(6, 3), new THREE.MeshStandardMaterial({ map: rulesTexture(), roughness: 0.9, emissive: 0x332211, emissiveIntensity: 0.25 }));
+  rules.rotation.y = -Math.PI / 2; rules.position.set(L.x1 - 0.3, 2.5, 0); root.add(rules);
+  rules.userData.pick = { type: 'rules' };
+  pickables.push(rules);
+  obstacles.push({ x: L.x1 - 1, z: 0, r: 0.2 });
   // banners
   [['#7a1f1f', -6, L.z1 - 0.06, Math.PI], ['#1f3a7a', 6, L.z1 - 0.06, Math.PI], ['#1f6a3a', -7, L.z0 + 0.06, 0], ['#6a1f6a', 7, L.z0 + 0.06, 0]].forEach(([c, x, z, ry]) => {
     const b = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 3), new THREE.MeshStandardMaterial({ map: emblemTexture(c), roughness: 0.9, side: THREE.DoubleSide }));
@@ -210,7 +250,7 @@ function buildHall(renderer) {
   dust.frustumCulled = false; root.add(dust);
 
   return {
-    root, obstacles,
+    root, obstacles, pickables, lessonBooks,
     setSign(name, floors) {
       signMat.map.dispose();
       signMat.map = signTexture(`${name.toUpperCase().slice(0, 20)}  ·  ${floors} FLOORS`.slice(0, 30), '#ffb35c');
@@ -221,6 +261,7 @@ function buildHall(renderer) {
         const n = Math.sin(t * 7 + f.phase) * 0.06 + Math.sin(t * 19 + f.phase * 2) * 0.04;
         f.light.intensity = f.base * (1 + n); f.spr.material.opacity = 0.8 + n;
       });
+      lessonBooks.forEach((b) => { const want = b.hot > 0 ? 1 : 0; b.hotV = (b.hotV || 0) + (want - (b.hotV || 0)) * Math.min(1, dt * 10); b.pos.x = b.baseX + b.hotV * 0.18; b.mat.emissiveIntensity = 0.12 + b.hotV * 0.8; b.g.rotation.z = Math.sin(t * 3 + b.baseX) * 0.02 * b.hotV; b.hot = 0; });
       crystal.rotation.y = t * 0.8; crystal.position.y = 1.8 + Math.sin(t * 1.5) * 0.12;
       disc.rotation.z -= dt * 0.6;
       const p = dg.attributes.position;
@@ -243,6 +284,25 @@ export class Lobby {
     this.sendT = 0;
     this.lastSent = '';
     this.t = 0;
+    this.near = null;
+    this.bookEls = null;
+    this.ray = new THREE.Raycaster();
+  }
+
+  /** Nearest clickable thing (book / rules board) to the avatar, for the E / TAP prompt. */
+  nearest() { return this.near; }
+
+  /** Raycast a screen point (pixels). Returns { type:'book', lesson } | { type:'rules' } | null. */
+  pick(x, y) {
+    if (!this.hall) return null;
+    this.ray.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), this.camera);
+    const h = this.ray.intersectObjects(this.hall.pickables, false)[0];
+    return h ? h.object.userData.pick : null;
+  }
+
+  _buildBookPlates() {
+    if (this.bookEls) return;
+    this.bookEls = this.hall.lessonBooks.map((b) => { const el = document.createElement('div'); el.className = 'plate booktag'; el.textContent = b.lesson.title; el.style.display = 'none'; this.platesEl.appendChild(el); return el; });
   }
 
   enter(room, players, youId) {
@@ -255,6 +315,7 @@ export class Lobby {
     this.youId = youId;
     this.room = room;
     this.hall.setSign(room.name, room.floors);
+    this._buildBookPlates();
     players.forEach((p) => this.addPlayer(p));
     this.active = true;
     const me = this.players.get(youId);
@@ -269,6 +330,8 @@ export class Lobby {
     this.players.forEach((p) => { this.scene.remove(p.avatar.group); p.el.remove(); });
     this.players.clear();
     this.me = null;
+    this.near = null;
+    if (this.bookEls) this.bookEls.forEach((e) => (e.style.display = 'none'));
     this.hemi.intensity = 1.4;
   }
 
@@ -381,6 +444,27 @@ export class Lobby {
       pos.y = Math.max(0.5, Math.min(LOBBY.h - 0.5, pos.y));
       this.camera.position.lerp(pos, Math.min(1, dt * 14));
       this.camera.lookAt(tgt);
+    }
+    // books: titles float above the shelves, the closest one lights up and becomes the E/TAP target
+    if (me && this.bookEls) {
+      const bx = LOBBY.x0 + 1, books = this.hall.lessonBooks;
+      let best = null, bd = 4.6;
+      const ranked = books.map((b, i) => ({ b, i, d: Math.hypot(me.x - bx, me.z - b.pos.z) + Math.abs(b.pos.y - 2.4) * 0.15 })).sort((p, q) => p.d - q.d);
+      const v2 = new THREE.Vector3();
+      const hw2 = innerWidth / 2, hh2 = innerHeight / 2;
+      this.bookEls.forEach((e) => (e.style.display = 'none'));
+      ranked.slice(0, 4).forEach(({ b, i, d }, k) => {
+        if (d < bd) { bd = d; best = { type: 'book', lesson: b.lesson }; }
+        v2.set(b.pos.x, b.pos.y + 0.55, b.pos.z).project(this.camera);
+        if (v2.z > 1 || v2.z < -1 || d > 8) return;
+        const el = this.bookEls[i];
+        el.style.display = ''; el.style.left = `${v2.x * hw2 + hw2}px`; el.style.top = `${-v2.y * hh2 + hh2 - (k % 2) * 26}px`; el.style.opacity = Math.max(0.35, 1 - d / 9);
+        el.classList.toggle('hot', best && best.lesson === b.lesson);
+      });
+      const rd = Math.hypot(me.x - (LOBBY.x1 - 1.6), me.z);
+      if (rd < 4.2 && rd < bd) best = { type: 'rules' };
+      if (best && best.type === 'book') ranked.find((r) => r.b.lesson === best.lesson).b.hot = 1;
+      this.near = best;
     }
     // nameplates
     const v = new THREE.Vector3();

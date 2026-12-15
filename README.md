@@ -25,6 +25,9 @@ code, and race friends 5 to 10 floors down. Works in the browser, on phones too.
 - **Never logged out:** close the tab, reload or lose Wi-Fi and you (and the host) are put straight back in your
   dungeon, with your floor, slain bugs and code restored.
 - **Tap straight on creatures** on a phone: if far, your character walks there first.
+- **Learn Python in the waiting room:** 28 clickable books on the shelves, each with runnable examples and a bug-avoiding tip.
+- **More action:** glitch wraiths to shoot, power-up orbs, a roaring boss, and an optional **basketball bonus court** between floors that earns power-ups.
+- **Chat stays on during runs**, animated floor intros / descending elevator / live leaderboard, and a deliberate pause menu with a red, confirmed *Leave*.
 - **Clue scrolls** hidden in each hall unlock hints.
 - **Multiplayer:** live dungeon browser, 5-character join codes, a 3D waiting room with avatars and chat, a 10 second
   countdown, and a live in-dungeon leaderboard. Players cannot see each other inside the dungeon.
@@ -61,6 +64,8 @@ Open http://localhost:8080. The console also prints a LAN address for friends on
 ## Tests
     node tools/validate.mjs        hand-written floors: buggy fails, reference solution passes, each boss bug is isolated
     node tools/validate-variants.mjs   the whole puzzle bank + 40 random generated dungeons
+    node tools/validate-lessons.mjs    every library lesson example runs
+    node tools/test-hoops.mjs          basketball physics (ideal shots score, bad ones miss)
     node tools/mp-test.mjs         protocol test (starts its own server): create/join/code/countdown/leaderboard/finish/reconnect/host migration
 
 ## License and credits

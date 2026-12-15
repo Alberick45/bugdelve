@@ -112,7 +112,8 @@ class AudioEngine {
     if (this.themeKey === key) return;
     this.themeKey = key;
     let p;
-    if (theme === 'menu') p = { root: 45, mode: 'minor', bpm: 62, pad: true, arp: 0.55, drums: 0, bright: 0.6, oct: 0 };
+    if (theme === 'bonus') p = { root: 52, mode: 'major', bpm: 118, pad: false, arp: 0.9, drums: 0.8, bright: 1.2, oct: 1, warm: true };
+    else if (theme === 'menu') p = { root: 45, mode: 'minor', bpm: 62, pad: true, arp: 0.55, drums: 0, bright: 0.6, oct: 0 };
     else if (theme === 'lobby') p = { root: 53, mode: 'pent', bpm: 84, pad: true, arp: 0.7, drums: 0.5, bright: 1, oct: 1, warm: true };
     else {
       let s = (theme.seed * 2654435761 + theme.floor * 97) >>> 0;
@@ -213,6 +214,26 @@ const FX = {
   },
   rumble(t) { this.noise(t, 0.9, 0.3, { type: 'lowpass', f: 140, to: 60 }); },
   toast(t) { this.osc('sine', 1000, t, 0.06, 0.05); },
+  spawn(t) { this.osc('sawtooth', 90, t, 0.5, 0.08, { to: 300, verb: 0.5 }); this.noise(t, 0.4, 0.05, { type: 'bandpass', f: 600, to: 2400, q: 4 }); },
+  bolt(t) { this.osc('square', 1400, t, 0.12, 0.07, { to: 300 }); this.noise(t, 0.08, 0.05, { type: 'highpass', f: 4000 }); },
+  zap(t) { this.noise(t, 0.3, 0.2, { type: 'bandpass', f: 3000, to: 400, q: 3 }); this.osc('sawtooth', 600, t, 0.25, 0.12, { to: 60 }); this.osc('sine', 1568, t + 0.1, 0.25, 0.09, { verb: 0.5 }); },
+  hurt(t) { this.osc('sawtooth', 220, t, 0.4, 0.2, { to: 50 }); this.noise(t, 0.35, 0.18, { type: 'lowpass', f: 900, to: 100 }); },
+  hiss(t) { this.noise(t, 0.4, 0.08, { type: 'highpass', f: 3500, to: 7000 }); },
+  roar(t) { this.noise(t, 1.4, 0.35, { type: 'lowpass', f: 700, to: 90 }); this.osc('sawtooth', 70, t, 1.3, 0.25, { to: 38 }); this.osc('sawtooth', 73, t, 1.3, 0.2, { to: 40 }); },
+  shield(t) { [880, 1320].forEach((f, i) => this.osc('sine', f, t + i * 0.05, 0.4, 0.1, { verb: 0.7 })); },
+  orb(t) { [660, 880, 1320, 1760].forEach((f, i) => this.osc('triangle', f, t + i * 0.05, 0.3, 0.1, { verb: 0.5 })); },
+  shoot(t) { this.noise(t, 0.2, 0.08, { type: 'bandpass', f: 600, to: 1800, q: 1 }); },
+  rim(t) { this.osc('triangle', 780, t, 0.25, 0.14, { to: 640 }); this.osc('square', 1560, t, 0.06, 0.05); },
+  board(t) { this.osc('sine', 150, t, 0.15, 0.25, { to: 90 }); this.noise(t, 0.08, 0.1, { type: 'lowpass', f: 900 }); },
+  bounce(t) { this.osc('sine', 130, t, 0.14, 0.22, { to: 60 }); },
+  swish(t) { this.noise(t, 0.35, 0.16, { type: 'highpass', f: 2500, to: 6000 }); [784, 988, 1175].forEach((f, i) => this.osc('triangle', f, t + 0.05 + i * 0.07, 0.3, 0.09, { verb: 0.4 })); },
+  basket(t) { this.noise(t, 0.25, 0.1, { type: 'highpass', f: 2000 }); [659, 880].forEach((f, i) => this.osc('triangle', f, t + i * 0.07, 0.3, 0.1)); },
+  miss(t) { this.osc('sine', 300, t, 0.25, 0.08, { to: 180 }); },
+  buzzer(t) { this.osc('square', 190, t, 0.9, 0.16); this.osc('square', 196, t, 0.9, 0.1); },
+  powerup(t) { [392, 523, 659, 784, 1047, 1319].forEach((f, i) => this.osc('square', f, t + i * 0.06, 0.25, 0.07, { verb: 0.3 })); },
+  whoosh(t) { this.noise(t, 0.7, 0.18, { type: 'bandpass', f: 400, to: 4000, q: 1.5 }); },
+  thud(t) { this.osc('sine', 90, t, 0.35, 0.3, { to: 35 }); this.noise(t, 0.2, 0.12, { type: 'lowpass', f: 400 }); },
+  pop(t) { this.osc('sine', 500, t, 0.08, 0.08, { to: 900 }); },
 };
 
 export const audio = new AudioEngine();

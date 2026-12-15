@@ -107,7 +107,7 @@ const roomPublic = (r) => ({
   id: r.id, name: r.name, host: hostOf(r)?.name ?? '?', floors: r.floors, mode: r.mode, count: r.players.size, max: MAX_PLAYERS,
   state: r.state, players: [...r.players.values()].slice(0, 8).map((p) => ({ name: p.name, color: p.color })),
 });
-const roomInfo = (r) => ({ id: r.id, name: r.name, code: r.code, floors: r.floors, hostId: r.hostId, state: r.state, seed: r.seed, mode: r.mode });
+const roomInfo = (r) => ({ id: r.id, name: r.name, code: r.code, floors: r.floors, hostId: r.hostId, state: r.state, seed: r.seed, mode: r.mode, bonus: r.bonus });
 const playerInfo = (p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, z: p.z, yaw: p.yaw, away: !p.ws });
 
 let roomsDirty = false;
@@ -271,7 +271,8 @@ const handlers = {
     if (!(floors >= MIN_FLOORS && floors <= MAX_FLOORS)) return send(p, { type: 'error', message: `Floors must be ${MIN_FLOORS}-${MAX_FLOORS}.` });
     if ([...rooms.values()].some((r) => r.name.toLowerCase() === name.toLowerCase())) return send(p, { type: 'error', message: 'A dungeon with that name already exists.' });
     const mode = m.mode === 'shared' ? 'shared' : 'unique';
-    const room = { id: 'r' + nextId++, name, code: makeCode(), floors, mode, seed: 1 + Math.floor(Math.random() * 2147483000), hostId: p.id, state: 'waiting', players: new Map(), board: new Map(), startedAt: 0, timer: null, hostTimer: null, cd: 0 };
+    const bonus = m.bonus !== false; // bonus (basketball) rounds between floors, on by default
+    const room = { id: 'r' + nextId++, name, code: makeCode(), floors, mode, bonus, seed: 1 + Math.floor(Math.random() * 2147483000), hostId: p.id, state: 'waiting', players: new Map(), board: new Map(), startedAt: 0, timer: null, hostTimer: null, cd: 0 };
     rooms.set(room.id, room);
     enter(p, room);
     broadcastRooms();

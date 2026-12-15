@@ -105,3 +105,15 @@ Only `index.html`, `style.css`, `js/` and `vendor/` are served; `tools/`, `serve
   point, and `stepAutoWalk()` walks the player into range before interacting.
 - **Audio:** one `AudioContext`, a music scheduler (eighth-note look-ahead) per theme, and effect recipes; unlocked by the
   first pointer/key event.
+## Library, action and bonus court
+- `js/lessons.js` (28 lessons) feeds both the 3D books in `lobby.js` (each titled book is a raycast target with a floating
+  title plate) and the `learn.js` windows (library / lesson / rules). Lesson code runs through the same `PyRunner`.
+  `tools/validate-lessons.mjs` proves every example runs.
+- `js/action.js`: wraiths, bolts, orbs and buffs (haste/shield/stun) layered on a floor; added to `dungeon.root` so it is
+  disposed with the floor. `main.js` reads `action.speedMul()` for movement.
+- `js/hoops.js` is pure basketball physics (ball, rim ring, backboard, scoring, ideal-power solver), tested by
+  `tools/test-hoops.mjs`. `js/bonus.js` renders the court far from the origin (x = 600), handles the swipe input and rewards.
+  `game.mode = 'bonus'` pauses everything else; results go to `game.carry`, consumed by the next `loadLevel`.
+- `js/fx.js`: confetti and count-up. Floor-intro card, HUD floor pips, elevator "descending" overlay, animated leaderboard
+  (rows slide to new ranks) are CSS + small helpers in `main.js` / `ui.js`.
+- In-run chat reuses the server's `chat` message (it was never limited to the waiting room); `#gchat` is the client UI.

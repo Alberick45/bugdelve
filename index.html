@@ -21,6 +21,7 @@
 
   <div id="hud" class="hidden">
     <div class="hud-box" id="hud-level"></div>
+    <div class="hud-box" id="hud-pips"></div>
     <div class="hud-box" id="hud-progress"></div>
     <div class="hud-box" id="hud-clues"></div>
   </div>
@@ -33,7 +34,14 @@
   <div id="fade"></div>
   <button id="snd" class="snd" title="Sound">SOUND ON</button>
   <div id="reconnect" class="hidden"><b>Connection lost.</b> Reconnecting... your seat is held for a few minutes, keep playing.</div>
-  <div id="levelcard" class="hidden"><div class="lc-sub" id="lc-sub"></div><div class="lc-name" id="lc-name"></div><div class="lc-intro" id="lc-intro"></div></div>
+  <div id="levelcard" class="hidden">
+    <div class="lc-rays"></div>
+    <div class="lc-numrow"><span class="lc-word">FLOOR</span><b id="lc-n">1</b><span class="lc-of" id="lc-of">/ 5</span></div>
+    <div class="lc-pips" id="lc-pips"></div>
+    <div class="lc-sub" id="lc-sub"></div>
+    <div class="lc-name" id="lc-name"></div>
+    <div class="lc-intro" id="lc-intro"></div>
+  </div>
   <div id="countdown" class="hidden"><div class="cd-label">The gate opens in</div><div id="cd-num">10</div><div class="cd-sub">Get ready. Everyone enters the same floor.</div></div>
 
   <div id="touch-ui">
@@ -47,10 +55,18 @@
 
   <div id="pause" class="overlay hidden">
     <div class="panel small">
-      <h2>Paused</h2>
-      <p>Click to return.</p>
-      <p class="keys"><b>W A S D</b> move &nbsp; <b>Mouse</b> look &nbsp; <b>Shift</b> sprint &nbsp; <b>E</b> interact &nbsp; <b>Esc</b> release mouse</p>
-      <div class="menu"><button id="btn-resume" class="primary">Resume</button><button id="btn-pause-leave">Leave dungeon</button></div>
+      <h2>Menu</h2>
+      <p class="keys"><b>W A S D</b> move &nbsp; <b>Mouse</b> look &nbsp; <b>Shift</b> sprint &nbsp; <b>E</b> interact &nbsp; <b>Space</b> fire &nbsp; <b>Esc</b> free the mouse</p>
+      <div class="menu"><button id="btn-resume" class="primary">Resume</button></div>
+      <div class="danger-zone"><button id="btn-pause-leave" class="danger">Leave dungeon</button></div>
+    </div>
+  </div>
+  <div id="mousefree" class="hidden"><span>Mouse is free. Click the game to continue.</span><button id="mf-menu">Menu</button></div>
+  <div id="confirm" class="overlay hidden">
+    <div class="panel small">
+      <h2 id="cf-title">Leave?</h2>
+      <p id="cf-msg"></p>
+      <div class="menu"><button id="cf-no" class="primary">Stay</button><button id="cf-yes" class="danger">Leave</button></div>
     </div>
   </div>
 
@@ -93,6 +109,7 @@
       <label for="in-floors">Floors: <b id="floors-val">7</b></label>
       <input id="in-floors" type="range" min="5" max="10" value="7" />
       <div class="hint">More floors = a longer race. Difficulty rises with depth; every dungeon is generated fresh.</div>
+      <label class="chk"><input type="checkbox" id="in-bonus" checked /> Bonus basketball rounds between floors</label>
       <label>Puzzles</label>
       <div id="mode-seg" class="seg"><button data-mode="unique" class="on" type="button">Unique per player</button><button data-mode="shared" type="button">Same for everyone</button></div>
       <div class="hint" id="mode-hint">Every player gets their own puzzles (same difficulty). Nobody can copy answers.</div>
@@ -108,6 +125,7 @@
       <div class="lp-code"><span>CODE</span><b id="lp-code"></b><button id="btn-copy">Copy</button></div>
     </div>
     <div class="lp-body">
+      <div class="lp-learn"><button id="btn-library">Library (learn Python)</button><button id="btn-rules">Rules</button></div>
       <h3>Adventurers <span id="lp-count"></span></h3>
       <div id="lp-players"></div>
       <h3>Chat</h3>
@@ -119,7 +137,7 @@
       <button id="lp-toggle" class="only-compact">Chat <i id="lp-unread" class="hidden">0</i></button>
       <button id="btn-play" class="primary">Play</button>
       <button id="btn-cancel" class="hidden">Cancel</button>
-      <button id="btn-leave">Leave</button>
+      <button id="btn-leave" class="danger-soft">Leave</button>
     </div>
   </aside>
 
@@ -140,6 +158,61 @@
       <div class="menu"><button id="btn-again" class="primary">Back to menu</button></div>
     </div>
   </div>
+
+  <!-- ───────── library / lessons / rules ───────── -->
+  <div id="learn" class="overlay hidden" data-view="library">
+    <div class="learn-box">
+      <div class="learn-head">
+        <button id="ln-back" class="ghost">‹ Library</button>
+        <h2 id="ln-title">The Library</h2>
+        <button id="ln-close">Close</button>
+      </div>
+      <div class="learn-body">
+        <section id="v-library">
+          <p class="dim">Pick a book to learn a bit of Python before you dive. Every example runs right here and you can edit it.</p>
+          <div id="shelf-grid"></div>
+        </section>
+        <section id="v-lesson">
+          <div class="ls-topic" id="ls-topic"></div>
+          <div id="ls-text"></div>
+          <div class="ls-code-wrap"><textarea id="ls-code" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea></div>
+          <div class="ed-actions"><button id="ls-run" class="primary">Run</button><button id="ls-reset">Reset</button><span class="grow"></span><button id="ls-prev">‹ Prev</button><button id="ls-next">Next ›</button></div>
+          <pre id="ls-out"></pre>
+          <div id="ls-tip" class="hintbox"></div>
+        </section>
+        <section id="v-rules">
+          <div class="rules-grid">
+            <div><h3>The goal</h3><p>Every creature is a Python program with a bug. Read its <b>mission</b> and <b>tests</b>, fix the code, press Run. When all tests pass the bug dies. Squash the 3 small bugs to open the boss gate; the boss has several bugs (one head each). Kill it, take the portal, go deeper.</p></div>
+            <div><h3>Multiplayer</h3><p>The host creates a dungeon (5-10 floors) and shares the 5-letter <b>code</b>. When the host presses Play there is a 10 second countdown, then everyone enters floor 1. You cannot see other players inside; a <b>leaderboard</b> shows floors and bugs. First to the bottom wins. Close the tab? Your seat is held, come back any time.</p></div>
+            <div><h3>Desktop controls</h3><p><kbd>W A S D</kbd> move &middot; mouse look &middot; <kbd>Shift</kbd> sprint &middot; <kbd>E</kbd> examine / pick up &middot; <kbd>Space</kbd> or click: fire a debug bolt &middot; <kbd>Enter</kbd> chat &middot; <kbd>Ctrl+Enter</kbd> run code &middot; <kbd>Esc</kbd> close.</p></div>
+            <div><h3>Phone controls</h3><p>Left thumb: joystick. Right thumb: drag to look. <b>Tap a creature, scroll or portal</b> to go there and open it. Tap empty space to fire a bolt. RUN toggles sprint, CHAT opens chat.</p></div>
+            <div><h3>Action &amp; power-ups</h3><p>Glitch wraiths drift through the halls: shoot them with debug bolts before they touch you (a hit slows you for 2 s). They drop power-up orbs: <b>Haste</b> (faster), <b>Insight</b> (reveals the clue scrolls), <b>Shield</b> (blocks one hit).</p></div>
+            <div><h3>Bonus court</h3><p>Between floors you may play a 25 second <b>basketball shootout</b>. Swipe up on the ball: harder swipe = more power. Score baskets to earn Haste and Insight for the next floor. You can always skip.</p></div>
+            <div><h3>Tips</h3><p>Most bugs are one character. Run early and often; the test list says which case failed. <b>Fog</b> monsters hide their tests, so use <code>print()</code>. Clue scrolls unlock hints. Stuck on a concept? The books here explain it.</p></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- ───────── in-dungeon chat ───────── -->
+  <div id="gchat">
+    <div id="gchat-log"></div>
+    <input id="gchat-in" maxlength="120" placeholder="Chat (Enter to send)" autocomplete="off" enterkeyhint="send" />
+  </div>
+  <div id="descend" class="hidden"><div class="ds-lines"></div><div class="ds-label">DESCENDING</div><div class="ds-roll"><div class="ds-col"></div></div></div>
+  <canvas id="confetti"></canvas>
+  <div id="bonus-ui" class="hidden">
+    <div class="bn-top"><div class="bn-stat"><span>TIME</span><b id="bn-time">25</b></div><div class="bn-stat"><span>BASKETS</span><b id="bn-score">0</b></div><div class="bn-stat"><span>STREAK</span><b id="bn-streak">0</b></div></div>
+    <div id="bn-msg"></div>
+    <div id="bn-meter"><i id="bn-fill"></i><u id="bn-sweet"></u></div>
+    <div id="bn-hint">Swipe up on the ball to shoot. Aim with the swipe direction.</div>
+    <button id="bn-skip" class="ghost">Skip bonus</button>
+    <div id="bn-result" class="hidden"><h2 id="bn-rtitle"></h2><div id="bn-rewards"></div><button id="bn-go" class="primary">Continue to next floor</button></div>
+  </div>
+  <div id="buffs" class="hidden"></div>
+  <div id="hurt"></div>
+  <button id="btn-fire" class="tbtn">FIRE</button>
 
   <div id="editor" class="hidden" data-tab="code">
     <div class="ed-head">

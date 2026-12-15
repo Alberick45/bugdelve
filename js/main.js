@@ -5,6 +5,10 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildDungeon, hashSeed } from './gen.js';
 import { audio } from './audio.js';
+import { Learn } from './learn.js';
+import { Bonus } from './bonus.js';
+import { Action, ORB_INFO } from './action.js';
+import { confetti, countUp } from './fx.js';
 import { buildLevel, clearTextureCache, SPAWN } from './dungeon.js';
 import { PyRunner } from './pyrunner.js';
 import { Editor } from './editor.js';
@@ -80,6 +84,26 @@ runner.onStatus = (s, msg) => {
 const editor = new Editor(runner);
 const net = new Net();
 const lobby = new Lobby({ scene, camera, renderer, net, plates: $('plates'), hemi, lantern });
+const learn = new Learn(runner, {
+  onOpen: () => { game.modal = true; document.exitPointerLock?.(); keys.clear(); audio.play('open'); },
+  onClose: () => { game.modal = false; },
+  onRead: () => audio.play('pop'),
+});
+const bonus = new Bonus({ scene, camera, hemi, lantern, sfx: (n) => audio.play(n) });
+const hurtEl = $('hurt');
+function hurtFlash(css) {
+  hurtEl.style.setProperty('--hc', css);
+  hurtEl.classList.add('on');
+  requestAnimationFrame(() => requestAnimationFrame(() => hurtEl.classList.remove('on')));
+}
+const action = new Action({
+  sfx: (n) => audio.play(n),
+  hit: () => {},
+  orb: (type) => onOrb(type),
+  shake: (v) => { if (game.dungeon) game.dungeon.state.shake = Math.max(game.dungeon.state.shake, v); },
+  flash: hurtFlash,
+  toast: (m, c) => toast(m, c),
+});
 
 // ───────────── game state ─────────────
 const save = (() => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)) || {}; } catch { return {}; } })();
@@ -90,6 +114,9 @@ const game = {
   multi: false,
   levels: [],
   seed: 0,
+  modal: false,
+  chatOpen: false,
+  carry: null,
   dungeon: null,
   ls: null,
   unlocked: params.get('dev') ? 5 : Math.min(5, save.unlocked || 1),
@@ -193,6 +220,8 @@ function loadLevel(idx) {
   game.dungeon = d;
   game.ls = { slain: new Set(), clues: new Set(), codes: {}, heads: new Set(), start: performance.now(), hints: 0, gateOpen: false };
   d.updateSign(0, level.monsters.length);
+  const carry = game.carry; game.carry = null;
+  action.reset(d, carry || {});
   player.x = SPAWN.x; player.z = SPAWN.z; player.yaw = 0; player.pitch = 0;
   for (const mo of d.monsters) {
     const el = document.createElement('div');
@@ -207,9 +236,42 @@ function loadLevel(idx) {
     $('plates').appendChild(el);
     plates.push({ kind: 'clue', c, el });
   }
+  if (carry && carry.insight) collectAllClues(true);
   updateHud();
   reportProgress();
   saveRun();
+}
+
+function collectAllClues(announce) {
+  const d = game.dungeon, ls = game.ls;
+  let n = 0;
+  for (const c of d.clues) if (!c.taken) { d.takeClue(c); ls.clues.add(c.def.id); n++; }
+  if (n && announce) toast('Insight: every clue scroll is revealed', 'good');
+  return n;
+}
+
+function onOrb(type) {
+  const info = ORB_INFO[type];
+  if (type === 'insight') { const n = collectAllClues(false); toast(n ? `Insight: ${n} clue scroll${n > 1 ? 's' : ''} revealed` : 'Insight: no clues left on this floor', 'good'); }
+  else toast(type === 'haste' ? 'Haste! Move faster for 45 seconds' : 'Shield ready: blocks one hit', 'good');
+  hurtFlash({ haste: 'rgba(255,211,74,0.4)', shield: 'rgba(87,240,255,0.4)', insight: 'rgba(199,154,255,0.4)' }[type]);
+  updateBuffs(true);
+  updateHud();
+  saveRun();
+}
+
+let lastBuffKey = '';
+function updateBuffs(force) {
+  const b = action.buffs, el = $('buffs');
+  const key = `${Math.ceil(b.haste)}|${b.shield}|${Math.ceil(b.stun)}`;
+  if (!force && key === lastBuffKey) return;
+  lastBuffKey = key;
+  const chips = [];
+  if (b.haste > 0) chips.push(`<div class="buff" style="--c:${ORB_INFO.haste.css}">HASTE <i>${Math.ceil(b.haste)}s</i></div>`);
+  if (b.shield) chips.push(`<div class="buff" style="--c:${ORB_INFO.shield.css}">SHIELD</div>`);
+  if (b.stun > 0) chips.push(`<div class="buff" style="--c:#ff6a6a">SLOWED <i>${Math.ceil(b.stun)}s</i></div>`);
+  el.innerHTML = chips.join('');
+  el.classList.toggle('hidden', !chips.length);
 }
 
 /** Re-apply a saved floor state (after the tab was closed): no animations, no sound. */
@@ -234,16 +296,23 @@ function restoreFloor(snap) {
 }
 
 function showLevelCard(level) {
+  const n = game.levelIndex + 1;
+  $('lc-n').textContent = String(n);
+  $('lc-of').textContent = `/ ${game.floors}`;
+  $('lc-pips').innerHTML = Array.from({ length: game.floors }, (_, i) => `<i class="${i < n - 1 ? 'done' : i === n - 1 ? 'cur' : ''}" style="animation-delay:${0.3 + i * 0.07}s"></i>`).join('');
   $('lc-sub').textContent = level.subtitle;
-  $('lc-name').textContent = level.name;
+  $('lc-name').innerHTML = [...level.name].map((ch, i) => `<span style="animation-delay:${0.9 + i * 0.04}s">${ch === ' ' ? '&nbsp;' : ch.replace('&', '&amp;')}</span>`).join('');
   $('lc-intro').textContent = level.intro;
   const el = $('levelcard');
   el.classList.remove('hidden');
   el.style.animation = 'none';
+  el.querySelectorAll('*').forEach((c) => { c.style.animationName = 'none'; void c.offsetWidth; c.style.animationName = ''; });
   void el.offsetWidth;
   el.style.animation = '';
+  audio.play('whoosh');
+  setTimeout(() => audio.play('thud'), 650);
   clearTimeout(showLevelCard.t);
-  showLevelCard.t = setTimeout(() => el.classList.add('hidden'), 5100);
+  showLevelCard.t = setTimeout(() => el.classList.add('hidden'), 4700);
 }
 
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -253,14 +322,22 @@ function updateHud() {
   if (!game.ls) return;
   const level = game.levels[game.levelIndex];
   const ls = game.ls;
-  $('hud-level').innerHTML = `<b>Floor ${game.levelIndex + 1}/${game.floors}</b> · ${level.name}`;
+  const fkey = `${game.levelIndex}/${game.floors}/${level.name}`;
+  if (updateHud.fkey !== fkey) {
+    const first = updateHud.fkey === undefined;
+    updateHud.fkey = fkey;
+    $('hud-level').innerHTML = `<span class="fl-word">FLOOR</span><span class="fl-n ${first ? '' : 'flip'}">${game.levelIndex + 1}</span><span class="fl-of">/${game.floors}</span>${level.name.replace(/&/g, '&amp;')}`;
+    $('hud-pips').innerHTML = Array.from({ length: game.floors }, (_, i) => `<i class="${i < game.levelIndex ? 'done' : i === game.levelIndex ? 'cur' : ''}"></i>`).join('');
+  }
   const done = level.monsters.filter((m) => ls.slain.has(m.id)).length;
   const boss = ls.slain.has(level.boss.id);
-  $('hud-progress').textContent = boss
+  const ptxt = boss
     ? 'Boss slain. Find the portal.'
     : ls.gateOpen
     ? `Boss gate open · heads fixed ${ls.heads.size}/${level.boss.bugs}`
     : `Bugs squashed ${done}/${level.monsters.length}`;
+  const pe = $('hud-progress');
+  if (pe.textContent !== ptxt) { if (pe.textContent) { pe.classList.remove('bump'); void pe.offsetWidth; pe.classList.add('bump'); } pe.textContent = ptxt; }
   const elapsed = game.multi ? (performance.now() - game.mp.startedAt) / 1000 : (performance.now() - ls.start) / 1000;
   $('hud-clues').textContent = `Clues ${ls.clues.size}/${level.clues.length} · ${fmtTime(elapsed)}`;
 }
@@ -310,6 +387,12 @@ function goToMenu() {
   $('levelcard').classList.add('hidden');
   $('fade').classList.remove('on');
   showReconnect(false);
+  learn.close();
+  bonus.abort();
+  $('descend').classList.add('hidden');
+  $('gchat').classList.remove('typing'); game.chatOpen = false; $('gchat-log').innerHTML = '';
+  Object.assign(action.buffs, { haste: 0, shield: false, stun: 0 }); game.carry = null;
+  $('prompt').classList.add('hidden');
   setPlayUi(false);
   if (lobby.active) lobby.exit();
   game.multi = false; game.room = null; game.floors = 5;
@@ -407,7 +490,7 @@ function openEditor(mo) {
     onClose: () => {
       audio.setDuck(1);
       if (game.mode === 'editor') game.mode = 'play';
-      if (game.mode === 'play' && !isTouch) $('pause').classList.remove('hidden');
+      if (game.mode === 'play' && !isTouch) { lockPointer(); setTimeout(updateMouseHint, 150); }
     },
   });
 }
@@ -423,16 +506,18 @@ function takeClue(c) {
   updateHud();
 }
 
+const bonusOn = () => !game.multi || !game.room || game.room.bonus !== false;
+
 function descend() {
   if (game.mode !== 'play') return;
   game.mode = 'transition';
   autoWalk = null;
   audio.play('descend');
   game.run.time += (performance.now() - game.ls.start) / 1000;
-  $('fade').classList.add('on');
-  setTimeout(() => {
-    if (game.mode !== 'transition') return;
-    if (game.levelIndex >= game.floors - 1) {
+  if (game.levelIndex >= game.floors - 1) {
+    $('fade').classList.add('on');
+    setTimeout(() => {
+      if (game.mode !== 'transition') return;
       document.exitPointerLock?.();
       setPlayUi(false);
       $('fade').classList.remove('on');
@@ -441,19 +526,67 @@ function descend() {
         ui.hideBoard();
         game.mode = 'results';
         ui.showResults(game.mp.board, game.floors, game.youId, !!game.mp.over);
+        const me = game.mp.board.find((e) => e.id === game.youId);
+        if (me && me.rank === 1) confetti(5000, 1.4);
       } else {
         game.mode = 'victory';
         $('vic-stats').textContent = `Total time ${fmtTime(game.run.time)} · Hints used ${game.run.hints}`;
         $('victory').classList.remove('hidden');
+        confetti(5500, 1.6);
       }
-      return;
-    }
-    loadLevel(game.levelIndex + 1);
-    showLevelCard(game.levels[game.levelIndex]);
-    audio.setTheme({ floor: game.levelIndex + 1, seed: game.seed });
+    }, 900);
+    return;
+  }
+  if (bonusOn()) startBonus(); else rollDown();
+}
+
+function startBonus() {
+  document.exitPointerLock?.();
+  $('fade').classList.add('on');
+  setTimeout(() => {
+    if (game.mode !== 'transition') return;
+    game.dungeon.root.visible = false;
+    plates.forEach((p) => (p.el.style.display = 'none'));
+    $('prompt').classList.add('hidden');
+    setPlayUi(false);
     $('fade').classList.remove('on');
+    game.mode = 'bonus';
+    audio.setTheme('bonus');
+    audio.setDuck(1);
+    bonus.start((res) => {
+      if (res && !res.skipped && res.baskets > 0) {
+        game.carry = { haste: res.haste, shield: res.shield, insight: res.insight };
+        toast(`Bonus: ${res.baskets} basket${res.baskets > 1 ? 's' : ''}! Power-ups carried to the next floor`, 'good');
+      }
+      game.mode = 'transition';
+      setPlayUi(true);
+      rollDown();
+    });
+  }, 500);
+}
+
+/** elevator-style "FLOOR n -> n+1" transition; the next floor loads while it covers the screen */
+function rollDown() {
+  const from = game.levelIndex + 1, to = from + 1;
+  const ds = $('descend');
+  ds.querySelector('.ds-col').innerHTML = `<div>${from}</div><div>${to}</div>`;
+  ds.classList.remove('hidden', 'out');
+  ds.querySelectorAll('.ds-col, .ds-lines').forEach((e) => { e.style.animation = 'none'; void e.offsetWidth; e.style.animation = ''; });
+  audio.play('whoosh');
+  setTimeout(() => audio.play('thud'), 1300);
+  setTimeout(() => {
+    if (game.mode !== 'transition') return;
+    loadLevel(game.levelIndex + 1);
+    audio.setTheme({ floor: game.levelIndex + 1, seed: game.seed });
+  }, 1250);
+  setTimeout(() => {
+    if (game.mode !== 'transition') return;
+    ds.classList.add('out');
+    showLevelCard(game.levels[game.levelIndex]);
     game.mode = 'play';
-  }, 900);
+    lockPointer();
+    setTimeout(() => ds.classList.add('hidden'), 520);
+  }, 1750);
 }
 
 // ───────────── multiplayer wiring ─────────────
@@ -585,9 +718,12 @@ net.on('host', (m) => {
 });
 net.on('pos', (m) => { if (game.mode === 'lobby') lobby.applyPos(m.p); });
 net.on('chat', (m) => {
-  if (game.mode !== 'lobby') return;
-  ui.chat(m.name, m.color, m.text);
-  lobby.say(m.id, m.text);
+  if (game.mode === 'lobby') {
+    ui.chat(m.name, m.color, m.text);
+    lobby.say(m.id, m.text);
+  } else if (game.multi && ['play', 'transition', 'editor', 'bonus'].includes(game.mode)) {
+    ui.gameChat(m.name, m.color, m.text);
+  } else return;
   if (m.id !== game.youId) audio.play('chat');
 });
 net.on('countdown', (m) => {
@@ -626,12 +762,15 @@ net.on('left', () => { if (game.mode !== 'menu') goToMenu(); });
 
 ui.init({
   profileChanged: () => { if (net.open && !game.room) sendHello(); },
-  create: (name, floors, mode) => net.send('create', { name, floors, mode }),
+  create: (name, floors, mode, bonus) => net.send('create', { name, floors, mode, bonus }),
+  library: () => learn.openLibrary(),
+  rules: () => learn.openRules(),
   join: (roomId, code) => net.send('join', { roomId, code }),
   solo: (idx) => startSolo(idx),
   start: () => net.send('start'),
   cancel: () => net.send('cancel'),
-  leave: () => { if (net.open) net.send('leave'); else goToMenu(); },
+  leave: () => askLeave(),
+  leaveNow: () => { if (net.open) net.send('leave'); else goToMenu(); },
   chat: (text) => net.send('chat', { text }),
 });
 ui.setOnline(false);
@@ -647,15 +786,64 @@ for (let i = 0; i < 5; i++) {
   lsEl.appendChild(b);
 }
 $('btn-again').addEventListener('click', () => goToMenu());
-$('btn-pause-leave').addEventListener('click', (e) => {
-  e.stopPropagation();
-  $('pause').classList.add('hidden');
-  if (game.multi && net.open) net.send('leave'); else goToMenu();
-});
+// ── pause menu, mouse-free hint and leave confirmation (leaving is never one accidental click) ──
+function confirmBox(title, msg, yes, fn) {
+  $('cf-title').textContent = title; $('cf-msg').textContent = msg; $('cf-yes').textContent = yes;
+  $('confirm').classList.remove('hidden');
+  $('cf-yes').onclick = () => { $('confirm').classList.add('hidden'); fn(); };
+  $('cf-no').onclick = () => $('confirm').classList.add('hidden');
+}
+function doLeave() { $('pause').classList.add('hidden'); if (game.multi && net.open) net.send('leave'); else goToMenu(); }
+function askLeave() {
+  const racing = game.multi && game.mode !== 'lobby';
+  confirmBox('Leave the dungeon?', racing ? 'You will drop out of the race. Your progress on this run is lost.' : game.multi ? 'You will leave the waiting room. You can rejoin with the code.' : 'Your solo run will end.', 'Yes, leave', doLeave);
+}
+function openPauseMenu() { if (game.mode !== 'play') return; document.exitPointerLock?.(); $('mousefree').classList.add('hidden'); $('pause').classList.remove('hidden'); }
+function resumePlay() { $('pause').classList.add('hidden'); $('confirm').classList.add('hidden'); lockPointer(); updateMouseHint(); }
+function updateMouseHint() {
+  const show = !isTouch && game.mode === 'play' && !document.pointerLockElement && !game.chatOpen && !game.modal && $('pause').classList.contains('hidden') && $('confirm').classList.contains('hidden');
+  $('mousefree').classList.toggle('hidden', !show);
+}
+$('btn-pause-leave').addEventListener('click', (e) => { e.stopPropagation(); askLeave(); });
+$('btn-resume').addEventListener('click', (e) => { e.stopPropagation(); resumePlay(); });
+$('pause').addEventListener('click', (e) => { if (e.target === $('pause')) resumePlay(); });
+$('mf-menu').addEventListener('click', (e) => { e.stopPropagation(); openPauseMenu(); });
 // ───────────── input ─────────────
 const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
+// ── in-dungeon chat ──
+function openGameChat() {
+  if (!game.multi || game.mode !== 'play' || game.chatOpen) return;
+  game.chatOpen = true;
+  document.exitPointerLock?.();
+  keys.clear();
+  $('gchat').classList.add('typing');
+  $('gchat-in').focus();
+}
+function closeGameChat(send) {
+  const inp = $('gchat-in');
+  if (send && inp.value.trim()) net.send('chat', { text: inp.value.trim() });
+  inp.value = '';
+  inp.blur();
+  $('gchat').classList.remove('typing');
+  game.chatOpen = false;
+  if (!isTouch && game.mode === 'play') lockPointer();
+}
+$('gchat-in').addEventListener('keydown', (e) => {
+  e.stopPropagation();
+  if (e.key === 'Enter') { e.preventDefault(); closeGameChat(true); }
+  else if (e.key === 'Escape') { e.preventDefault(); closeGameChat(false); }
+});
+$('gchat-in').addEventListener('blur', () => { if (game.chatOpen) setTimeout(() => game.chatOpen && closeGameChat(false), 120); });
+
+// ── waiting room: books and the rules board ──
+function openLobbyTarget(t) {
+  if (!t) return;
+  if (t.type === 'book') learn.openLesson(t.lesson.id);
+  else if (t.type === 'rules') learn.openRules();
+}
+
 addEventListener('keydown', (e) => {
-  if (game.mode === 'editor' || typing()) return;
+  if (game.mode === 'editor' || typing() || learn.isOpen()) return;
   if (game.mode === 'lobby' && e.code === 'Enter') {
     e.preventDefault();
     document.exitPointerLock?.();
@@ -663,7 +851,18 @@ addEventListener('keydown', (e) => {
     keys.clear();
     return;
   }
+  if (game.mode === 'play' && e.code === 'Escape') {
+    // first Esc frees the mouse (browser), a second Esc opens the menu
+    e.preventDefault();
+    if (!$('confirm').classList.contains('hidden')) $('confirm').classList.add('hidden');
+    else if (!$('pause').classList.contains('hidden')) resumePlay();
+    else if (!document.pointerLockElement) openPauseMenu();
+    return;
+  }
+  if (game.mode === 'play' && e.code === 'Enter' && game.multi) { e.preventDefault(); openGameChat(); return; }
   keys.add(e.code);
+  if (e.code === 'KeyE' && game.mode === 'lobby' && lobby.nearest()) { e.preventDefault(); openLobbyTarget(lobby.nearest()); return; }
+  if (e.code === 'Space' && game.mode === 'play') { e.preventDefault(); action.fire(camera); return; }
   if (e.code === 'KeyE' && game.mode === 'play' && target) {
     e.preventDefault();
     interact();
@@ -673,8 +872,14 @@ addEventListener('keyup', (e) => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 addEventListener('mousedown', (e) => {
   if (e.target !== canvas || isTouch) return;
-  if (game.mode === 'lobby' && !document.pointerLockElement) lockPointer();
-  else if (game.mode === 'play' && document.pointerLockElement === canvas && e.button === 0 && target) interact();
+  if (game.mode === 'lobby' && !document.pointerLockElement) {
+    const pk = lobby.pick(e.clientX, e.clientY);
+    if (pk) openLobbyTarget(pk); else lockPointer();
+  } else if (game.mode === 'play' && document.pointerLockElement === canvas && e.button === 0) {
+    if (target) interact(); else action.fire(camera);
+  } else if (game.mode === 'play' && !document.pointerLockElement && $('pause').classList.contains('hidden')) {
+    lockPointer(); // click the game to take the mouse back
+  }
 });
 addEventListener('mousemove', (e) => {
   if (document.pointerLockElement !== canvas) return;
@@ -688,15 +893,9 @@ addEventListener('mousemove', (e) => {
 });
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
-  if (game.mode === 'play') $('pause').classList.toggle('hidden', locked);
+  if (locked) $('mousefree').classList.add('hidden'); else updateMouseHint();
 });
-document.addEventListener('pointerlockerror', () => {
-  if (game.mode === 'play') $('pause').classList.remove('hidden');
-});
-$('pause').addEventListener('click', () => {
-  $('pause').classList.add('hidden');
-  lockPointer();
-});
+document.addEventListener('pointerlockerror', () => updateMouseHint());
 
 function lookDelta(dx, dy) {
   if (game.mode === 'play') {
@@ -712,8 +911,13 @@ initTouch({
   onLook: lookDelta,
   onMenu: () => { if (game.mode === 'play') $('pause').classList.remove('hidden'); },
 });
-document.addEventListener('open-chat', () => ui.toggleChat(true));
-$('prompt').addEventListener('click', () => { if (isTouch && game.mode === 'play') interact(); });
+document.addEventListener('open-chat', () => { if (game.mode === 'play') openGameChat(); else ui.toggleChat(true); });
+$('prompt').addEventListener('click', () => {
+  if (!isTouch) return;
+  if (game.mode === 'play') interact();
+  else if (game.mode === 'lobby') openLobbyTarget(lobby.nearest());
+});
+$('btn-fire').addEventListener('click', () => { if (game.mode === 'play') action.fire(camera); });
 const fsBtn = $('btn-fs');
 if (!document.documentElement.requestFullscreen) fsBtn.style.display = 'none';
 fsBtn.addEventListener('click', () => {
@@ -725,6 +929,7 @@ fsBtn.addEventListener('click', () => {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 function tapAt(x, y) {
+  if (game.mode === 'lobby') { const pk = lobby.pick(x, y); if (pk) openLobbyTarget(pk); return; }
   if (game.mode !== 'play' || !game.dungeon) return;
   const d = game.dungeon;
   const picks = [];
@@ -734,7 +939,7 @@ function tapAt(x, y) {
   ndc.set((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const hits = raycaster.intersectObjects(picks.map((p) => p.obj), false);
-  if (!hits.length) { autoWalk = null; return; }
+  if (!hits.length) { autoWalk = null; if (x > innerWidth * 0.45) action.fire(camera); return; }
   const pick = picks.find((p) => p.obj === hits[0].object);
   if (Math.hypot(pick.x - player.x, pick.z - player.z) <= pick.range) { target = { ...pick, dist: 0 }; autoWalk = null; interact(); }
   else { autoWalk = { ...pick, goal: pick.range * 0.75 }; audio.play('click'); }
@@ -748,7 +953,7 @@ function stepAutoWalk(dt) {
   let diff = want - player.yaw; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
   player.yaw += diff * Math.min(1, dt * 8);
   player.pitch += (-0.05 - player.pitch) * Math.min(1, dt * 3);
-  const sp = (touch.sprint ? 6.2 : 4.2) * dt;
+  const sp = (touch.sprint ? 6.2 : 4.2) * dt * action.speedMul();
   const mx = (dx / dist) * sp, mz = (dz / dist) * sp;
   const ox = player.x, oz = player.z;
   if (d.canStand(player.x + mx, player.z)) player.x += mx;
@@ -785,7 +990,7 @@ function movePlayer(dt) {
   f += -touch.y; s += touch.x;
   if (Math.hypot(f, s) > 0.12) {
     const len = Math.hypot(f, s);
-    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.sprint ? 6.2 : 3.6) * dt * Math.min(1, len);
+    const speed = (keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.sprint ? 6.2 : 3.6) * dt * Math.min(1, len) * action.speedMul();
     const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
     const dx = ((-sin * f + cos * s) / len) * speed;
     const dz = ((-cos * f - sin * s) / len) * speed;
@@ -874,6 +1079,19 @@ function frame() {
     f += -touch.y; s += touch.x;
     if (Math.hypot(f, s) < 0.12) { f = 0; s = 0; }
     lobby.update(dt, t, { f, s, sprint: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.sprint, yaw: player.yaw, pitch: player.pitch });
+    const nt = lobby.nearest(), pr = $('prompt');
+    if (nt && !learn.isOpen()) {
+      const label = nt.type === 'book' ? `Read <b>${nt.lesson.title}</b>` : 'Read the <b>rules</b>';
+      const html = `<kbd>${isTouch ? 'TAP' : 'E'}</kbd>${label}`;
+      if (pr.innerHTML !== html) pr.innerHTML = html;
+      pr.classList.remove('hidden');
+    } else pr.classList.add('hidden');
+    if (!window.__noRender) composer.render();
+    return;
+  }
+
+  if (game.mode === 'bonus') {
+    bonus.update(dt, t);
     if (!window.__noRender) composer.render();
     return;
   }
@@ -883,6 +1101,8 @@ function frame() {
 
   if (game.mode === 'play') {
     movePlayer(dt);
+    action.update(dt, t, player, camera);
+    updateBuffs(false);
     updateTarget();
     audio.setIntensity(player.z < -36 ? 1 : 0);
     if (Math.floor(t * 4) !== Math.floor((t - dt) * 4)) updateHud();
@@ -921,4 +1141,4 @@ sndBtn.addEventListener('click', (e) => { e.stopPropagation(); audio.unlock(); a
 ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => audio.unlock(), { capture: true }));
 document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('button') && e.target.id !== 'snd') audio.play('click'); }, true);
 
-window.__dd = { camera, game, player, get LEVELS() { return game.levels; }, setDungeon, randomSeed, audio, editor, runner, slayMonster, startGame, net, lobby, ui, profile };
+window.__dd = { startBonus, rollDown, descend, learn, bonus, action, camera, game, player, get LEVELS() { return game.levels; }, setDungeon, randomSeed, audio, editor, runner, slayMonster, startGame, net, lobby, ui, profile };

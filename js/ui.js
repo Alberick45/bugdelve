@@ -59,7 +59,9 @@ export const ui = {
         ? 'Every player gets their own puzzles (same difficulty). Nobody can copy answers.'
         : 'Everyone gets exactly the same puzzles. Pure speed race.';
     }));
-    const doCreate = () => cb.create($('in-dname').value.trim(), Number($('in-floors').value), puzzleMode);
+    const doCreate = () => cb.create($('in-dname').value.trim(), Number($('in-floors').value), puzzleMode, $('in-bonus').checked);
+    $('btn-library').addEventListener('click', () => cb.library && cb.library());
+    $('btn-rules').addEventListener('click', () => cb.rules && cb.rules());
     $('btn-create-go').addEventListener('click', doCreate);
     $('in-dname').addEventListener('keydown', (e) => { if (e.key === 'Enter') doCreate(); });
 
@@ -76,7 +78,7 @@ export const ui = {
     $('btn-play').addEventListener('click', () => cb.start());
     $('btn-cancel').addEventListener('click', () => cb.cancel());
     $('btn-leave').addEventListener('click', () => cb.leave());
-    $('btn-res-leave').addEventListener('click', () => cb.leave());
+    $('btn-res-leave').addEventListener('click', () => (cb.leaveNow || cb.leave)());
     $('btn-copy').addEventListener('click', () => {
       const code = $('lp-code').textContent;
       (navigator.clipboard?.writeText(code) || Promise.resolve()).then(() => { $('btn-copy').textContent = 'Copied!'; setTimeout(() => ($('btn-copy').textContent = 'Copy'), 1200); });
@@ -216,13 +218,36 @@ export const ui = {
       board = board.slice(0, 4);
       if (me && !board.includes(me)) board.push(me);
     }
-    $('bd-rows').innerHTML = board.map((e) => {
+    const rowsEl = $('bd-rows');
+    const before = new Map([...rowsEl.children].map((r) => [r.dataset.id, { top: r.getBoundingClientRect().top, status: r.dataset.status, w: r.dataset.w }]));
+    rowsEl.innerHTML = board.map((e) => {
       const frac = e.finished ? 1 : (e.level + Math.min(1, e.bugs / (bugMax(e.level) || 1))) / floors;
       const status = e.finished ? `✔ ${fmtMs(e.finishTime)}` : !e.connected ? (e.gone ? 'left' : 'away') : `F${e.level + 1}/${floors} · ${e.bugs} bug${e.bugs === 1 ? '' : 's'}`;
-      return `<div class="bd-row ${e.id === youId ? 'me' : ''} ${e.finished ? 'done' : ''} ${!e.connected && !e.finished ? 'gone' : ''}">
+      const pw = before.get(String(e.id));
+      return `<div data-id="${e.id}" data-status="${esc(status)}" data-w="${Math.round(frac * 100)}" data-from="${pw ? pw.w : 0}" class="bd-row ${e.id === youId ? 'me' : ''} ${e.finished ? 'done' : ''} ${!e.connected && !e.finished ? 'gone' : ''}">
         <span class="rk">${e.rank}</span><span class="nm"><span class="dot" style="background:${esc(e.color)}"></span>${esc(e.name)}</span><span class="fl">${status}</span>
-        <div class="bar"><i style="width:${Math.round(frac * 100)}%"></i></div></div>`;
+        <div class="bar"><i style="width:${pw ? pw.w : 0}%"></i></div></div>`;
     }).join('');
+    // animate: rows slide to their new rank, changed rows flash, bars grow
+    [...rowsEl.children].forEach((r) => {
+      const old = before.get(r.dataset.id);
+      if (old) {
+        const dy = old.top - r.getBoundingClientRect().top;
+        if (Math.abs(dy) > 2) { r.style.transform = `translateY(${dy}px)`; r.style.transition = 'none'; requestAnimationFrame(() => { r.style.transition = 'transform 0.55s cubic-bezier(.2,1.2,.4,1)'; r.style.transform = ''; }); }
+        if (old.status !== r.dataset.status) { r.classList.add('chg'); const fl = r.querySelector('.fl'); fl.classList.add('up'); }
+      } else r.classList.add('chg');
+      const bar = r.querySelector('.bar i');
+      requestAnimationFrame(() => requestAnimationFrame(() => (bar.style.width = `${r.dataset.w}%`)));
+    });
+  },
+  /** short chat feed shown during a run */
+  gameChat(name, color, text) {
+    const log = $('gchat-log');
+    const d = document.createElement('div');
+    d.innerHTML = `<b style="color:${esc(color)}">${esc(name)}:</b> ${esc(text)}`;
+    log.appendChild(d);
+    while (log.children.length > 6) log.removeChild(log.firstChild);
+    setTimeout(() => d.remove(), 9000);
   },
   hideBoard() { $('board').classList.add('hidden'); },
 
@@ -234,8 +259,8 @@ export const ui = {
     $('res-sub').textContent = me && me.finished ? `You reached the bottom in ${fmtMs(me.finishTime)}.` : '';
     if (over) $('res-sub').textContent += ' Everyone is done.';
     else $('res-sub').textContent += ' Others are still racing: standings update live.';
-    $('res-rows').innerHTML = board.map((e) =>
-      `<div class="res-row ${e.id === youId ? 'me' : ''}"><span>${e.rank}</span><span><span class="dot" style="background:${esc(e.color)}"></span>${esc(e.name)}</span>
+    $('res-rows').innerHTML = board.map((e, i) =>
+      `<div class="res-row ${e.id === youId ? 'me' : ''}" style="animation-delay:${i * 0.09}s"><span>${e.rank}</span><span><span class="dot" style="background:${esc(e.color)}"></span>${esc(e.name)}</span>
        <span class="${e.finished ? 'tm' : 'st'}">${e.finished ? fmtMs(e.finishTime) : e.connected ? `Floor ${e.level + 1}/${floors}` : e.gone ? 'left' : 'away'}</span></div>`).join('');
   },
   hideResults() { $('results').classList.add('hidden'); },

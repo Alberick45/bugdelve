@@ -196,6 +196,23 @@ export function buildLevel(level, renderer) {
     root.add(b);
   });
 
+  // ── glowing floor number painted on the floor where you arrive ──
+  {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    const g2 = c.getContext('2d');
+    g2.textAlign = 'center'; g2.textBaseline = 'middle';
+    const col = '#' + new THREE.Color(th.accent).getHexString();
+    g2.shadowColor = col; g2.shadowBlur = 28; g2.fillStyle = col;
+    g2.font = 'bold 40px "Segoe UI", sans-serif'; g2.fillText('F L O O R', 256, 52);
+    g2.font = '900 150px Georgia, serif'; g2.fillText(String(level.id), 256, 160);
+    g2.shadowBlur = 0; g2.strokeStyle = col; g2.lineWidth = 6; g2.strokeRect(16, 16, 480, 224);
+    const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+    const decal = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 2.2), new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.8, depthWrite: false, toneMapped: false }));
+    decal.rotation.x = -Math.PI / 2; decal.position.set(0, 0.03, 1.6);
+    root.add(decal);
+    flickers.push({ decal: decal.material, phase: 0 });
+  }
+
   // ── Pillars + ceiling beams ──
   const obstacles = [];
   const pillarMat = stdMat(tex.wall, 1, 1);
@@ -453,6 +470,7 @@ export function buildLevel(level, renderer) {
       // flicker
       for (const f of flickers) {
         if (f.lava) { f.lava.emissiveIntensity = 2 + Math.sin(t * 1.3) * 0.4; continue; }
+        if (f.decal) { f.decal.opacity = 0.65 + Math.sin(t * 2) * 0.2; continue; }
         const n = Math.sin(t * 9 + f.phase) * 0.12 + Math.sin(t * 23 + f.phase * 3) * 0.08 + Math.sin(t * 3.7 + f.phase) * 0.06;
         f.light.intensity = f.base * (1 + n);
         f.spr.scale.set(0.9 + n * 0.5, 1.3 + n * 1.1, 1);

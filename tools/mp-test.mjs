@@ -50,6 +50,7 @@ A.send('create', { name: 'Crypt of Doom', floors: 6 }); await sleep(200);
 const joined = A.last('joined');
 ok(joined && joined.room.floors === 6 && joined.room.code.length === 5, 'host creates dungeon, gets code ' + joined?.room.code);
 ok(joined.room.mode === 'unique' && Number.isInteger(joined.room.seed), 'default puzzle mode is unique, room has a seed');
+ok(joined.room.bonus === true, 'bonus rounds are on by default');
 await sleep(150);
 const rooms = B.last('rooms')?.rooms || [];
 ok(rooms.length === 1 && !('code' in rooms[0]) && rooms[0].mode === 'unique', 'others see the dungeon (no code, shows mode) before entering');
@@ -134,7 +135,10 @@ await sleep(150);
 
 // ── shared puzzle mode ──
 D.send('create', { name: 'Same Puzzles', floors: 5, mode: 'shared' }); await sleep(200);
-ok(D.last('joined')?.room.mode === 'shared', 'host can choose shared puzzles');
+ok(D.last('joined')?.room.mode === 'shared' && D.last('joined')?.room.bonus === true, 'host can choose shared puzzles');
+D.send('leave'); await sleep(150);
+D.send('create', { name: 'No Bonus', floors: 5, bonus: false }); await sleep(200);
+ok(D.last('joined')?.room.bonus === false, 'host can switch bonus rounds off');
 D.drop(); await sleep(3700);
 await sleep(200);
 const probe = client('Probe'); await probe.connect(); await sleep(200);

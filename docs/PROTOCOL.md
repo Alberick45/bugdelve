@@ -10,7 +10,7 @@ The first message must be `hello`; anything before it is ignored.
 | type | fields | notes |
 |---|---|---|
 | `hello` | `name` (max 16 chars), `color` (`#rrggbb`), `token` (16-64 chars `A-Za-z0-9_-`) | Registers/updates the profile and **identifies you by token**. A known token re-attaches you to your previous seat (see Persistence). Reply: `hello_ok`, then `rooms` or the resume messages. Re-send after changing name/colour (only while not in a room) |
-| `create` | `name` (3-24 chars), `floors` (5-10), `mode` (`unique` default, or `shared`) | Creates a dungeon and joins it as host. Errors: short name, bad floors, duplicate name (case-insensitive), already in a room |
+| `create` | `name` (3-24 chars), `floors` (5-10), `mode` (`unique` default, or `shared`), `bonus` (default `true`: basketball rounds between floors) | Creates a dungeon and joins it as host. Errors: short name, bad floors, duplicate name (case-insensitive), already in a room |
 | `join` | `roomId`, `code` | Code compared case-insensitively. Errors: unknown room, not `waiting`, full (10), wrong code (`wrongCode: true`) |
 | `leave` | | Leaves the current room. Reply: `left`, then `rooms` |
 | `start` | | Host only, room must be `waiting`. Starts the 10 s countdown |
