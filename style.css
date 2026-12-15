@@ -584,3 +584,4 @@ body.compact .solo-panel { padding: 14px; } body.compact .scard p { flex: none; 
 .fsr { display: flex; justify-content: space-between; padding: 8px 4px; border-top: 1px solid rgba(255,255,255,0.08); text-align: left; animation: slidein 0.45s both; }
 .fsr.ok span { color: var(--good); } .fsr.no { color: var(--dim); } .fsr b { font-family: var(--mono); }
 .fs-total { margin: 14px 0; font-size: 14px; letter-spacing: 3px; color: var(--dim); } .fs-total b { font: 900 38px Georgia, serif; color: #fff; letter-spacing: 0; margin-left: 10px; text-shadow: 0 0 20px rgba(255,150,60,0.6); }
+#solo { z-index: 38; }
