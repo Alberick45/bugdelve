@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY server.js index.html style.css ./
 COPY js ./js
+COPY server ./server
 COPY vendor ./vendor
 ENV NODE_ENV=production
 ENV PORT=8080

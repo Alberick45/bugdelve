@@ -8,14 +8,19 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { config, FEATURES } from './server/config.mjs';
+import { initDb, hasDb, healthCheck } from './server/db.mjs';
+import { signup, login, resetPassword, createSession, getSessionUser, deleteSession, clearSessionCookie, publicUser, rateLimit } from './server/auth.mjs';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const port = Number(process.argv[2]) || Number(process.env.PORT) || 8080;
+const port = Number(process.argv[2]) || config.port;
 
 const MAX_PLAYERS = 10;
 const MIN_FLOORS = 5;
 const MAX_FLOORS = 10;
 const COUNTDOWN = 10;
+const FINISH_WINDOW_SEC = 60;
+const newRoundId = () => crypto.randomBytes(6).toString('hex');
 
 // ───────────────────────── static files ─────────────────────────
 const types = {
@@ -37,13 +42,134 @@ async function load(file) {
 }
 const PUBLIC = [/^\/$/, /^\/index\.html$/, /^\/style\.css$/, /^\/js\//, /^\/vendor\//];
 
-const server = http.createServer((req, res) => {
-  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+const json = (res, status, body, extraHeaders = {}) => {
+  const data = JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': Buffer.byteLength(data), ...extraHeaders });
+  res.end(data);
+};
+const readJson = async (req, max = 8192) => {
+  let raw = '';
+  for await (const chunk of req) { raw += chunk; if (raw.length > max) throw new Error('too_large'); }
+  try { return raw ? JSON.parse(raw) : {}; } catch { throw new Error('bad_json'); }
+};
+const ipOf = (req) => (req.headers['x-forwarded-for'] || '').toString().split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
+const isLocal = (req) => ['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket?.remoteAddress);
+const acctDisabled = () => !hasDb();
+const withAcct = async (req, res, fn) => {
+  if (acctDisabled()) return json(res, 503, { ok: false, guestOk: true, error: 'Accounts are unavailable right now. Guest play still works.' });
+  try { return await fn(); }
+  catch (e) { return json(res, 503, { ok: false, guestOk: true, error: 'Accounts are unavailable right now. Guest play still works.' }); }
+};
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  let p = decodeURIComponent(url.pathname);
   if (p === '/healthz') {
-    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size, players: players.size, uptime: Math.round(process.uptime()) }));
-    return;
+    const db = await healthCheck().catch(() => ({ ok: false, enabled: hasDb() }));
+    return json(res, 200, {
+      ok: true,
+      rooms: rooms.size,
+      players: players.size,
+      uptime: Math.round(process.uptime()),
+      ranked: FEATURES.ranked,
+      accounts: { enabled: !!db.enabled, ok: !!db.ok, guestOk: true },
+    });
   }
+
+  if (p.startsWith('/api/auth/')) {
+    const method = req.method || 'GET';
+    const ip = ipOf(req);
+    if (p === '/api/auth/status' && method === 'GET') {
+      if (acctDisabled()) return json(res, 200, { ok: true, accountsEnabled: false, guestOk: true, user: null, reason: 'not_configured' });
+      try {
+        const user = await getSessionUser(req);
+        return json(res, 200, { ok: true, accountsEnabled: true, guestOk: true, user: publicUser(user) });
+      } catch {
+        return json(res, 200, { ok: true, accountsEnabled: true, guestOk: true, user: null, dbDown: true, error: 'Accounts are unavailable right now. Guest play still works.' });
+      }
+    }
+    if (p === '/api/auth/signup' && method === 'POST') {
+      const rl = rateLimit('signup:' + ip, config.signupMax, config.signupWindowMs);
+      if (!rl.ok) return json(res, 429, { ok: false, guestOk: true, error: 'Too many signup attempts. Try again later.' });
+      return withAcct(req, res, async () => {
+        const body = await readJson(req);
+        const out = await signup(body);
+        if (out.error) return json(res, out.status || 400, { ok: false, guestOk: true, error: out.error });
+        const sess = await createSession(out.user.id, req);
+        return json(res, 201, { ok: true, user: out.user, recoveryCode: out.recoveryCode, recoveryNote: 'Save this recovery code now. It is shown only once. Do not use your real name.' }, { 'Set-Cookie': sess.cookie });
+      });
+    }
+    if (p === '/api/auth/login' && method === 'POST') {
+      const rl = rateLimit('login:' + ip, config.loginMax, config.loginWindowMs);
+      if (!rl.ok) return json(res, 429, { ok: false, guestOk: true, error: 'Too many login attempts. Try again later.' });
+      return withAcct(req, res, async () => {
+        const body = await readJson(req);
+        const out = await login(body);
+        if (out.error) return json(res, out.status || 400, { ok: false, guestOk: true, error: out.error });
+        const sess = await createSession(out.user.id, req);
+        return json(res, 200, { ok: true, user: out.user }, { 'Set-Cookie': sess.cookie });
+      });
+    }
+    if (p === '/api/auth/logout' && method === 'POST') {
+      return withAcct(req, res, async () => {
+        await deleteSession(req);
+        return json(res, 200, { ok: true, guestOk: true }, { 'Set-Cookie': clearSessionCookie(req) });
+      });
+    }
+    if (p === '/api/auth/recover' && method === 'POST') {
+      const rl = rateLimit('recover:' + ip, config.loginMax, config.loginWindowMs);
+      if (!rl.ok) return json(res, 429, { ok: false, guestOk: true, error: 'Too many attempts. Try again later.' });
+      return withAcct(req, res, async () => {
+        const body = await readJson(req);
+        const out = await resetPassword(body);
+        if (out.error) return json(res, out.status || 400, { ok: false, guestOk: true, error: out.error });
+        return json(res, 200, { ok: true, recoveryCode: out.recoveryCode, recoveryNote: 'Password reset. Save this new recovery code now. It is shown only once.' }, { 'Set-Cookie': clearSessionCookie(req) });
+      });
+    }
+    if (p === '/api/auth/migrate' && method === 'POST') {
+      if (!isLocal(req)) return json(res, 403, { ok: false, error: 'Local only.' });
+      return withAcct(req, res, async () => {
+        // lazy import to avoid startup cost
+        const { execSync } = await import('node:child_process');
+        execSync('node tools/migrate.mjs', { cwd: root, stdio: 'inherit' });
+        return json(res, 200, { ok: true });
+      });
+    }
+    return json(res, 404, { ok: false, error: 'Not found.' });
+  }
+
+  if (p === '/api/leaderboard' || p === '/api/leaderboard/submit') {
+    const method = req.method || 'GET';
+    if (p === '/api/leaderboard/submit' && method === 'POST') {
+      return withAcct(req, res, async () => {
+        const user = await getSessionUser(req);
+        if (!user) return json(res, 401, { ok: false, error: 'Login required.' });
+        const body = await readJson(req);
+        const mode = String(body.mode || 'quick');
+        const score = Number(body.score) || 0;
+        const floorReached = Number(body.floorReached) || 1;
+        const floors = Number(body.floors) || 0;
+        const stars = Number(body.stars) || 0;
+        const hints = Number(body.hints) || 0;
+        const timeMs = Number(body.timeMs) || 0;
+        const { query } = await import('./server/db.mjs');
+        await query('insert into scores (user_id, mode, floors, floor_reached, score, stars, hints, time_ms) values ($1,$2,$3,$4,$5,$6,$7,$8)',
+          [user.id, mode, floors, floorReached, score, stars, hints, timeMs]);
+        return json(res, 200, { ok: true });
+      });
+    }
+    if (p === '/api/leaderboard' && method === 'GET') {
+      return withAcct(req, res, async () => {
+        const mode = url.searchParams.get('mode') || 'quick';
+        const limit = Math.min(50, Number(url.searchParams.get('limit')) || 20);
+        const { query } = await import('./server/db.mjs');
+        const r = await query('select s.score, s.mode, s.floor_reached, s.floors, s.stars, s.created_at, u.display_name, u.username from scores s join users u on u.id=s.user_id where s.mode=$1 order by s.score desc, s.floor_reached desc limit $2', [mode, limit]);
+        return json(res, 200, { ok: true, entries: r.rows });
+      });
+    }
+    return json(res, 404, { ok: false, error: 'Not found.' });
+  }
+
   if (p === '/') p = '/index.html';
   const file = path.resolve(root, '.' + p);
   if (!file.startsWith(root + path.sep) || !PUBLIC.some((r) => r.test(p))) {
@@ -105,9 +231,9 @@ function makeCode() {
 const hostOf = (room) => room.players.get(room.hostId);
 const roomPublic = (r) => ({
   id: r.id, name: r.name, host: hostOf(r)?.name ?? '?', floors: r.floors, mode: r.mode, count: r.players.size, max: MAX_PLAYERS,
-  state: r.state, players: [...r.players.values()].slice(0, 8).map((p) => ({ name: p.name, color: p.color })),
+  state: r.state, locked: !!r.locked, players: [...r.players.values()].slice(0, 8).map((p) => ({ name: p.name, color: p.color })),
 });
-const roomInfo = (r) => ({ id: r.id, name: r.name, code: r.code, floors: r.floors, hostId: r.hostId, state: r.state, seed: r.seed, mode: r.mode, bonus: r.bonus });
+const roomInfo = (r) => ({ id: r.id, name: r.name, code: r.code, floors: r.floors, hostId: r.hostId, state: r.state, seed: r.seed, mode: r.mode, bonus: r.bonus, roundId: r.roundId, locked: !!r.locked, hintsEnabled: r.hintsEnabled !== false, finishCloseSec: r.finishCloseSec ?? FINISH_WINDOW_SEC, finishAt: r.finishAt || 0 });
 const playerInfo = (p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, z: p.z, yaw: p.yaw, away: !p.ws });
 
 let roomsDirty = false;
@@ -123,11 +249,25 @@ function broadcastRooms() {
 
 function boardOf(room) {
   const arr = [...room.board.values()];
-  arr.sort((a, b) => (Number(b.finished) - Number(a.finished)) ||
-    (a.finished ? a.finishTime - b.finishTime : (b.level - a.level) || (b.bugs - a.bugs) || (a.at - b.at)));
-  return arr.map((e, i) => ({ id: e.id, name: e.name, color: e.color, level: e.level, bugs: e.bugs, finished: e.finished, finishTime: e.finishTime, connected: e.connected, gone: e.gone, rank: i + 1 }));
+  arr.sort((a, b) => {
+    const af = a.finished && !a.dnf, bf = b.finished && !b.dnf;
+    if (af !== bf) return Number(bf) - Number(af);
+    if (af && bf) return a.finishTime - b.finishTime;
+    return (b.level - a.level) || (b.bugs - a.bugs) || (a.at - b.at);
+  });
+  return arr.map((e, i) => ({ id: e.id, name: e.name, color: e.color, level: e.level, bugs: e.bugs, finished: e.finished, finishTime: e.finishTime, connected: e.connected, gone: e.gone, dnf: !!e.dnf, rank: i + 1 }));
 }
-const sendBoard = (room, extra = {}) => sendRoom(room, { type: 'board', board: boardOf(room), floors: room.floors, ...extra });
+const sendBoard = (room, extra = {}) => sendRoom(room, { type: 'board', board: boardOf(room), floors: room.floors, roundId: room.roundId, finishAt: room.finishAt || 0, ...extra });
+
+const roomHost = (room, p) => room && p && room.hostId === p.id;
+const requireHost = (p, room, states) => {
+  if (!room || !p.room || p.room !== room) return 'You are not in that dungeon.';
+  if (!roomHost(room, p)) return 'Only the host can do that.';
+  if (states && !states.includes(room.state)) return 'That action is not available right now.';
+  return null;
+};
+const activeBoard = (room) => [...room.board.values()].filter((e) => !e.finished && !e.gone);
+const clearFinishTimer = (room) => { clearTimeout(room.finishTimer); room.finishTimer = null; };
 
 function transferHost(room) {
   clearTimeout(room.hostTimer);
@@ -153,7 +293,7 @@ function detach(p) {
   } else {
     room.players.delete(p.id);
     if (room.players.size === 0) {
-      clearInterval(room.timer); clearTimeout(room.hostTimer);
+      clearInterval(room.timer); clearTimeout(room.hostTimer); clearFinishTimer(room); clearTimeout(room.cleanupTimer);
       rooms.delete(room.id);
     } else {
       sendRoom(room, { type: 'player_leave', id: p.id });
@@ -201,8 +341,12 @@ function cancelCountdown(room) {
 
 function beginRun(room) {
   clearInterval(room.timer);
+  clearFinishTimer(room);
+  clearTimeout(room.cleanupTimer);
   room.state = 'playing';
   room.startedAt = Date.now();
+  room.finishAt = 0;
+  room.roundId = newRoundId();
   room.board = new Map();
   room.players.forEach((p) => {
     room.board.set(p.id, { id: p.id, name: p.name, color: p.color, level: 0, bugs: 0, finished: false, finishTime: 0, connected: !!p.ws, gone: false, at: room.startedAt });
@@ -212,14 +356,43 @@ function beginRun(room) {
   broadcastRooms();
 }
 
+function finalizeRun(room, reason = 'done') {
+  if (room.state !== 'playing') return;
+  clearFinishTimer(room);
+  room.finishAt = room.finishAt || Date.now();
+  // anyone not finished (still racing, away, or gone) is ranked by progress behind finishers
+  room.board.forEach((e) => { if (!e.finished) { e.finished = true; e.finishTime = Date.now() - room.startedAt; e.dnf = true; } });
+  room.state = 'finished';
+  sendBoard(room, { over: true, reason });
+  // keep connected players seated for rematch; disconnected players keep normal grace.
+  room.players.forEach((p) => { clearTimeout(p.graceTimer); if (!p.ws) p.graceTimer = setTimeout(() => expire(p), LOBBY_GRACE); });
+  clearTimeout(room.cleanupTimer);
+  room.cleanupTimer = setTimeout(() => {
+    if (room.state !== 'finished') return;
+    [...room.players.values()].forEach((p) => { send(p, { type: 'left' }); p.room = null; clearTimeout(p.graceTimer); if (!p.ws) players.delete(p.token); });
+    room.players.clear();
+    rooms.delete(room.id);
+    broadcastRooms();
+  }, 10 * 60 * 1000);
+  broadcastRooms();
+}
+
+function startFinishWindow(room) {
+  if (room.finishAt || room.state !== 'playing') return;
+  const sec = Math.max(10, Math.min(300, Number(room.finishCloseSec) || FINISH_WINDOW_SEC));
+  room.finishCloseSec = sec;
+  room.finishAt = Date.now() + sec * 1000;
+  sendRoom(room, { type: 'finish_window', roundId: room.roundId, finishAt: room.finishAt, sec });
+  clearFinishTimer(room);
+  room.finishTimer = setTimeout(() => finalizeRun(room, 'timeout'), room.finishAt - Date.now() + 50);
+}
+
 function checkEnd(room) {
   if (room.state !== 'playing') return;
-  if (![...room.board.values()].every((e) => e.finished || e.gone)) return;
-  room.state = 'finished';
-  sendBoard(room, { over: true });
-  room.players.forEach((p) => { p.room = null; if (!p.ws) { clearTimeout(p.graceTimer); players.delete(p.token); } });
-  rooms.delete(room.id);
-  broadcastRooms();
+  const left = activeBoard(room);
+  if (left.length === 0) { finalizeRun(room, 'done'); return; }
+  // if the finish window is already running and nobody can still finish, close now
+  if (room.finishAt && !left.some((e) => e.connected)) finalizeRun(room, 'done');
 }
 
 /** Put a (re)connected player back where they were. */
@@ -264,27 +437,34 @@ const handlers = {
   },
 
   create(p, m) {
-    if (p.room) return send(p, { type: 'error', message: 'Leave your current dungeon first.' });
+    if (p.room) return send(p, { type: 'error', code: 'in_room', message: 'Leave your current dungeon first.' });
     const name = clean(m.name, 24);
-    if (name.length < 3) return send(p, { type: 'error', message: 'Dungeon name must be at least 3 characters.' });
+    if (name.length < 3) return send(p, { type: 'error', code: 'name', message: 'Dungeon name must be at least 3 characters.' });
     const floors = Math.floor(Number(m.floors));
-    if (!(floors >= MIN_FLOORS && floors <= MAX_FLOORS)) return send(p, { type: 'error', message: `Floors must be ${MIN_FLOORS}-${MAX_FLOORS}.` });
-    if ([...rooms.values()].some((r) => r.name.toLowerCase() === name.toLowerCase())) return send(p, { type: 'error', message: 'A dungeon with that name already exists.' });
+    if (!(floors >= MIN_FLOORS && floors <= MAX_FLOORS)) return send(p, { type: 'error', code: 'floors', message: `Floors must be ${MIN_FLOORS}-${MAX_FLOORS}.` });
+    if ([...rooms.values()].some((r) => r.name.toLowerCase() === name.toLowerCase())) return send(p, { type: 'error', code: 'name_taken', message: 'A dungeon with that name already exists.' });
     const mode = m.mode === 'shared' ? 'shared' : 'unique';
     const bonus = m.bonus !== false; // bonus (basketball) rounds between floors, on by default
-    const room = { id: 'r' + nextId++, name, code: makeCode(), floors, mode, bonus, seed: 1 + Math.floor(Math.random() * 2147483000), hostId: p.id, state: 'waiting', players: new Map(), board: new Map(), startedAt: 0, timer: null, hostTimer: null, cd: 0 };
+    const finishCloseSec = Math.max(10, Math.min(300, Math.floor(Number(m.finishCloseSec) || FINISH_WINDOW_SEC)));
+    const room = { id: 'r' + nextId++, name, code: makeCode(), floors, mode, bonus, seed: 1 + Math.floor(Math.random() * 2147483000), hostId: p.id, state: 'waiting', players: new Map(), board: new Map(), startedAt: 0, timer: null, hostTimer: null, finishTimer: null, cd: 0, roundId: newRoundId(), locked: false, hintsEnabled: true, finishCloseSec, finishAt: 0, kicked: new Set() };
     rooms.set(room.id, room);
     enter(p, room);
     broadcastRooms();
   },
 
   join(p, m) {
-    if (p.room) return send(p, { type: 'error', message: 'Leave your current dungeon first.' });
-    const room = rooms.get(m.roomId);
-    if (!room) return send(p, { type: 'error', message: 'That dungeon no longer exists.' });
-    if (room.state !== 'waiting') return send(p, { type: 'error', message: 'That dungeon has already started.' });
-    if (room.players.size >= MAX_PLAYERS) return send(p, { type: 'error', message: 'That dungeon is full.' });
-    if (clean(m.code, 8).toUpperCase() !== room.code) return send(p, { type: 'error', message: 'Wrong code.', wrongCode: true });
+    if (p.room) return send(p, { type: 'error', code: 'in_room', message: 'Leave your current dungeon first.' });
+    const code = clean(m.code, 8).toUpperCase();
+    const byId = m.roomId ? rooms.get(m.roomId) : null;
+    const byCode = code ? [...rooms.values()].find((r) => r.code === code) : null;
+    const room = byId || byCode;
+    if (!room) return send(p, { type: 'error', code: byCode === undefined && code ? 'not_found' : 'not_found', message: code ? 'No dungeon found for that code.' : 'That dungeon no longer exists.' });
+    if (byId && byCode && byId !== byCode) return send(p, { type: 'error', code: 'wrong_code', wrongCode: true, message: 'That code does not match this dungeon.' });
+    if (room.kicked && room.kicked.has(p.token)) return send(p, { type: 'error', code: 'kicked', message: 'You were removed from this dungeon by the host.' });
+    if (room.state !== 'waiting') return send(p, { type: 'error', code: 'started', message: 'That dungeon has already started.' });
+    if (room.locked) return send(p, { type: 'error', code: 'locked', message: 'That dungeon is locked by the host.' });
+    if (room.players.size >= MAX_PLAYERS) return send(p, { type: 'error', code: 'full', message: 'That dungeon is full.' });
+    if (code !== room.code) return send(p, { type: 'error', code: 'wrong_code', wrongCode: true, message: 'Wrong code.' });
     enter(p, room);
     broadcastRooms();
   },
@@ -293,7 +473,8 @@ const handlers = {
 
   start(p) {
     const room = p.room;
-    if (!room || room.hostId !== p.id || room.state !== 'waiting') return;
+    const err = requireHost(p, room, ['waiting']);
+    if (err) return send(p, { type: 'error', code: 'host', message: err });
     room.state = 'countdown';
     room.cd = COUNTDOWN;
     sendRoom(room, { type: 'countdown', n: room.cd });
@@ -307,7 +488,62 @@ const handlers = {
 
   cancel(p) {
     const room = p.room;
-    if (room && room.hostId === p.id && room.state === 'countdown') { cancelCountdown(room); broadcastRooms(); }
+    const err = requireHost(p, room, ['countdown']);
+    if (err) return send(p, { type: 'error', code: 'host', message: err });
+    cancelCountdown(room); broadcastRooms();
+  },
+
+  room_settings(p, m) {
+    const room = p.room;
+    const err = requireHost(p, room, ['waiting']);
+    if (err) return send(p, { type: 'error', code: 'host', message: err });
+    if (typeof m.locked === 'boolean') room.locked = m.locked;
+    if (typeof m.hintsEnabled === 'boolean') room.hintsEnabled = m.hintsEnabled;
+    if (m.finishCloseSec != null) room.finishCloseSec = Math.max(10, Math.min(300, Math.floor(Number(m.finishCloseSec) || FINISH_WINDOW_SEC)));
+    sendRoom(room, { type: 'room_settings', room: roomInfo(room) });
+    broadcastRooms();
+  },
+
+  kick(p, m) {
+    const room = p.room;
+    const err = requireHost(p, room, ['waiting', 'countdown']);
+    if (err) return send(p, { type: 'error', code: 'host', message: err });
+    const target = [...room.players.values()].find((q) => q.id === m.id);
+    if (!target) return send(p, { type: 'error', code: 'not_found', message: 'Player not found.' });
+    if (target.id === p.id) return send(p, { type: 'error', code: 'self', message: 'You cannot kick yourself.' });
+    room.kicked.add(target.token);
+    send(target, { type: 'kicked', roomId: room.id, message: 'You were removed from this dungeon by the host.' });
+    detach(target);
+    if (room.state === 'countdown') { cancelCountdown(room); }
+    sendRoom(room, { type: 'chat', id: p.id, name: 'Host', color: '#ff9a3c', text: `${target.name} was removed by the host.` });
+    if (target.ws) send(target, { type: 'left' });
+    broadcastRooms();
+  },
+
+  rematch(p) {
+    const room = p.room;
+    const err = requireHost(p, room, ['finished']);
+    if (err) return send(p, { type: 'error', code: 'host', message: err });
+    clearFinishTimer(room);
+    clearInterval(room.timer);
+    room.state = 'waiting';
+    room.seed = 1 + Math.floor(Math.random() * 2147483000);
+    room.roundId = newRoundId();
+    room.startedAt = 0; room.finishAt = 0; room.cd = 0;
+    room.board = new Map();
+    const roster = [...room.players.values()];
+    roster.forEach((q) => {
+      clearTimeout(q.graceTimer); q.graceTimer = null;
+      // disconnected players lose their seat on rematch (they were told/held only for the old round)
+      if (!q.ws) { room.players.delete(q.id); players.delete(q.token); q.room = null; return; }
+      q.x = rand(-3, 3); q.z = rand(5, 8); q.yaw = 0; q.moving = 0; q.dirty = false;
+    });
+    if (room.players.size === 0) { rooms.delete(room.id); broadcastRooms(); return; }
+    if (!room.players.has(room.hostId)) {
+      room.hostId = room.players.keys().next().value;
+    }
+    room.players.forEach((q) => send(q, { type: 'rematch', you: q.id, room: roomInfo(room), players: [...room.players.values()].map(playerInfo) }));
+    broadcastRooms();
   },
 
   move(p, m) {
@@ -329,6 +565,7 @@ const handlers = {
   progress(p, m) {
     const room = p.room;
     if (!room || room.state !== 'playing') return;
+    if (m.roundId && m.roundId !== room.roundId) return; // stale message from previous round
     const e = room.board.get(p.id);
     if (!e || e.finished) return;
     const level = Math.floor(Number(m.level)), bugs = Math.floor(Number(m.bugs));
@@ -339,16 +576,20 @@ const handlers = {
     sendBoard(room);
   },
 
-  finished(p) {
+  finished(p, m) {
     const room = p.room;
     if (!room || room.state !== 'playing') return;
+    if (m.roundId && m.roundId !== room.roundId) return; // stale
+    if (room.finishAt && Date.now() > room.finishAt) return; // late
     const e = room.board.get(p.id);
-    if (!e || e.finished || e.level !== room.floors - 1) return;
+    if (!e || e.finished) return; // duplicate/late
+    if (e.level !== room.floors - 1) return;
     e.finished = true;
     e.finishTime = Date.now() - room.startedAt;
     e.at = Date.now();
-    const rank = [...room.board.values()].filter((x) => x.finished).length;
-    sendRoom(room, { type: 'finish', id: p.id, name: p.name, rank, time: e.finishTime });
+    const rank = [...room.board.values()].filter((x) => x.finished && !x.dnf).length;
+    sendRoom(room, { type: 'finish', id: p.id, name: p.name, rank, time: e.finishTime, roundId: room.roundId });
+    startFinishWindow(room);
     sendBoard(room);
     checkEnd(room);
   },
@@ -412,8 +653,11 @@ setInterval(() => {
   });
 }, 100);
 
+if (hasDb()) initDb();
 server.listen(port, '0.0.0.0', () => {
   console.log(`Bugdelve running at http://localhost:${port}`);
+  if (hasDb()) console.log('Accounts: Neon Postgres configured (run: node tools/migrate.mjs)');
+  else console.log('Accounts: disabled (no DATABASE_URL) ? guest play works');
   for (const list of Object.values(os.networkInterfaces()))
     for (const i of list || []) if (i.family === 'IPv4' && !i.internal) console.log(`  friends on your network: http://${i.address}:${port}`);
 });

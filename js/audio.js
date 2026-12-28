@@ -1,6 +1,8 @@
 // Procedural audio: all sound effects and music are synthesised with the Web Audio API (no audio files).
 // Call audio.unlock() from a user gesture; everything is silent until then (browser autoplay rules).
 const KEY = 'bugdelve.sound';
+const KEY_MUSIC = 'bugdelve.music';
+const KEY_FX = 'bugdelve.fx';
 const MODES = {
   minor: [0, 2, 3, 5, 7, 8, 10],
   dorian: [0, 2, 3, 5, 7, 9, 10],
@@ -10,12 +12,19 @@ const MODES = {
 };
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp01 = (v) => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 0));
 
 class AudioEngine {
   constructor() {
     this.ctx = null;
-    this.level = 2; // 2 = all, 1 = sfx only, 0 = muted
-    try { const v = localStorage.getItem(KEY); if (v !== null) this.level = Math.max(0, Math.min(2, Number(v))); } catch {}
+    this.level = 2; // legacy
+    this.musicVol = 0.7;
+    this.sfxVol = 0.8;
+    try {
+      const m = localStorage.getItem(KEY_MUSIC); const f = localStorage.getItem(KEY_FX); const v = localStorage.getItem(KEY);
+      if (m !== null || f !== null) { this.musicVol = m !== null ? clamp01(Number(m)) : 0.7; this.sfxVol = f !== null ? clamp01(Number(f)) : 0.8; }
+      else if (v !== null) { const l = Math.max(0, Math.min(2, Number(v))); this.musicVol = l === 2 ? 0.7 : 0; this.sfxVol = l >= 1 ? 0.8 : 0; }
+    } catch {}
     this.theme = null;
     this.intensity = 0;
     this.duck = 1;
@@ -51,20 +60,24 @@ class AudioEngine {
   }
 
   setLevel(l) {
-    this.level = l;
-    try { localStorage.setItem(KEY, String(l)); } catch {}
-    this.apply();
-    this.listeners.forEach((f) => f(l));
+    this.level = Math.max(0, Math.min(2, Number(l)));
+    this.musicVol = this.level === 2 ? 0.7 : 0;
+    this.sfxVol = this.level >= 1 ? 0.8 : 0;
+    this.persist(); this.apply(); this.emit();
   }
+  setMusic(v) { this.musicVol = clamp01(v); this.persist(); this.apply(); this.emit(); }
+  setSfx(v) { this.sfxVol = clamp01(v); this.persist(); this.apply(); this.emit(); }
+  persist() { try { localStorage.setItem(KEY_MUSIC, String(this.musicVol)); localStorage.setItem(KEY_FX, String(this.sfxVol)); localStorage.setItem(KEY, String(this.musicVol > 0 ? 2 : this.sfxVol > 0 ? 1 : 0)); } catch {} }
   cycle() { this.setLevel(this.level === 2 ? 1 : this.level === 1 ? 0 : 2); return this.level; }
   onChange(f) { this.listeners.push(f); }
-  label() { return ['MUTED', 'SFX ONLY', 'SOUND ON'][this.level]; }
+  emit() { this.listeners.forEach((f) => f(this.level)); }
+  label() { if (this.musicVol <= 0 && this.sfxVol <= 0) return 'MUTED'; if (this.musicVol <= 0) return 'SFX ONLY'; return 'SOUND ON'; }
 
   apply() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime;
-    this.musicBus.gain.setTargetAtTime(this.level === 2 ? 0.5 * this.duck : 0, t, 0.15);
-    this.sfxBus.gain.setTargetAtTime(this.level >= 1 ? 0.8 : 0, t, 0.05);
+    this.musicBus.gain.setTargetAtTime(this.musicVol * 0.7 * this.duck, t, 0.15);
+    this.sfxBus.gain.setTargetAtTime(this.sfxVol, t, 0.05);
   }
   /** Lower the music while the code editor is open. */
   setDuck(d) { this.duck = d; this.apply(); }
@@ -96,7 +109,7 @@ class AudioEngine {
 
   // ───────────────── sound effects ─────────────────
   play(name, arg) {
-    if (!this.ctx || this.level < 1 || this.ctx.state !== 'running') return;
+    if (!this.ctx || this.sfxVol <= 0 || this.ctx.state !== 'running') return;
     const fn = this.fx[name];
     if (fn) fn.call(this, this.ctx.currentTime, arg);
   }
@@ -130,7 +143,7 @@ class AudioEngine {
 
   tick() {
     const c = this.ctx;
-    if (!c || c.state !== 'running' || !this.theme || this.level < 2) { if (c && this.nextBeat < c.currentTime) this.nextBeat = c.currentTime + 0.1; return; }
+    if (!c || c.state !== 'running' || !this.theme || this.musicVol <= 0) { if (c && this.nextBeat < c.currentTime) this.nextBeat = c.currentTime + 0.1; return; }
     while (this.nextBeat < c.currentTime + 0.3) {
       this.scheduleBeat(this.nextBeat, this.beat);
       const bpm = this.theme.bpm * (1 + this.intensity * 0.25);

@@ -3,15 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "description": "Bugdelve: a multiplayer 3D dungeon crawler where you fix buggy Python to slay monsters.",
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "type": "module",
   "scripts": {
     "start": "node server.js",
     "validate": "node tools/validate.mjs",
     "validate:variants": "node tools/validate-variants.mjs",
-    "test:mp": "node tools/mp-test.mjs"
+    "test:mp": "node tools/mp-test.mjs",
+    "build": "node --check server.js && node --check js/main.js && node --check js/ui.js && node --check js/account.js && node tools/validate.mjs && node tools/test-auth.mjs"
   },
   "dependencies": {
+    "@neon/config": "^1.18.2",
+    "@neon/env": "^2.1.31",
+    "bcryptjs": "^3.0.3",
+    "pg": "^8.23.1",
     "ws": "^8.23.2"
   }
 }

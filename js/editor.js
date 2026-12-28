@@ -102,6 +102,9 @@ export class Editor {
     this.seen = true;
     this.renderTests(null);
     this.renderHeads();
+    const hintBtn = $('ed-hint');
+    hintBtn.disabled = opts.hintsEnabled === false;
+    hintBtn.title = opts.hintsEnabled === false ? 'Hints are disabled by the host' : 'Use a clue';
     $('ed-console').textContent = d.fog
       ? 'Fog beast: the tests are hidden. Use print() to investigate; output appears here.'
       : 'Press "Run & Test" (Ctrl+Enter) to attack.';

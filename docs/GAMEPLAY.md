@@ -32,7 +32,8 @@ creature dies. A floor is one long hall guarded by three small bugs, a gate, and
 - Code that runs longer than **5 seconds** is stopped ("TIMEOUT": probably an infinite loop).
 - Your edits are kept per monster until you leave the floor. **Reset** restores the original buggy version.
 - **Hint** shows the clue only if you picked up that creature's scroll. Clue scrolls are the glowing items on pedestals
-  along the hall walls (labelled CLUE). Using hints is optional; solo mode counts how many you used.
+  along the hall walls and inside the side chambers (labelled CLUE). Using hints is optional; solo mode counts how many
+  you used.
 
 ## Monster types
 | Type | What it means |

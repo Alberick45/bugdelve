@@ -13,8 +13,10 @@ import { buildLevel, clearTextureCache, SPAWN } from './dungeon.js';
 import { PyRunner } from './pyrunner.js';
 import { Editor } from './editor.js';
 import { Net } from './net.js';
+import { haptics } from './haptics.js';
+import * as acct from './account.js';
 import { Lobby } from './lobby.js';
-import { ui, profile, fmtMs } from './ui.js';
+import { ui, profile, settings, fmtMs } from './ui.js';
 import { isTouch, touch, initTouch, initViewport } from './touch.js';
 
 const $ = (id) => document.getElementById(id);
@@ -92,6 +94,7 @@ const learn = new Learn(runner, {
 const bonus = new Bonus({ scene, camera, hemi, lantern, sfx: (n) => audio.play(n) });
 const hurtEl = $('hurt');
 function hurtFlash(css) {
+  if (reduceMotion()) return;
   hurtEl.style.setProperty('--hc', css);
   hurtEl.classList.add('on');
   requestAnimationFrame(() => requestAnimationFrame(() => hurtEl.classList.remove('on')));
@@ -182,7 +185,7 @@ function saveRun() {
   saveT = setTimeout(() => {
     const ls = game.ls;
     try {
-      localStorage.setItem(RUN_KEY, JSON.stringify({ roomId: game.room.id, you: game.youId, level: game.levelIndex, slain: [...ls.slain], heads: [...ls.heads], clues: [...ls.clues], codes: ls.codes, hints: game.run.hints }));
+      localStorage.setItem(RUN_KEY, JSON.stringify({ roomId: game.room.id, roundId: game.room.roundId, you: game.youId, level: game.levelIndex, slain: [...ls.slain], heads: [...ls.heads], clues: [...ls.clues], codes: ls.codes, hints: game.run.hints }));
     } catch {}
   }, 400);
 }
@@ -227,6 +230,7 @@ function loadLevel(idx) {
   d.updateSign(0, level.monsters.length);
   const carry = game.carry; game.carry = null;
   action.reset(d, carry || {});
+  if (d.state) d.state.reduceMotion = reduceMotion();
   player.x = SPAWN.x; player.z = SPAWN.z; player.yaw = 0; player.pitch = 0;
   for (const mo of d.monsters) {
     const el = document.createElement('div');
@@ -349,11 +353,11 @@ function updateHud() {
 }
 
 function reportProgress() {
-  if (!game.multi || !game.ls) return;
+  if (!game.multi || !game.ls || !game.room) return;
   const level = game.levels[game.levelIndex];
   const minions = level.monsters.filter((m) => game.ls.slain.has(m.id)).length;
   const bugs = minions + (game.ls.slain.has(level.boss.id) ? level.boss.bugs : game.ls.heads.size);
-  sendRel('progress', { level: game.levelIndex, bugs });
+  sendRel('progress', { level: game.levelIndex, bugs, roundId: game.room.roundId });
 }
 
 // ───────────── game flow ─────────────
@@ -369,9 +373,9 @@ function startGame(idx, snap) {
   ui.hideLobby();
   ui.hideResults();
   setPlayUi(true);
-  game.run = { time: 0, hints: (snap && snap.hints) || 0 };
+  game.run = { time: 0, hints: (snap && snap.roundId === (game.room && game.room.roundId) && snap.hints) || 0 };
   loadLevel(idx);
-  if (snap && game.room && snap.roomId === game.room.id && snap.level === idx) restoreFloor(snap);
+  if (snap && game.room && snap.roomId === game.room.id && snap.roundId === game.room.roundId && snap.level === idx) restoreFloor(snap);
   showLevelCard(game.levels[idx]);
   game.mode = 'play';
   audio.setTheme({ floor: idx + 1, seed: game.seed });
@@ -440,6 +444,7 @@ function soloAward(base, bump) {
 }
 
 function onPlayerHit() {
+  haptics.wraithHit();
   const s = game.solo; if (!s) return;
   s.floorHits++; s.hits++; s.combo = 1;
   s.score = Math.max(0, s.score - 50);
@@ -473,7 +478,7 @@ function showFloorSummary(done) {
   $('fade').classList.remove('on');
   audio.play('pass');
   setTimeout(() => { countUp(f, s.score, 900, fmtN); audio.play('powerup'); }, 900);
-  if (stars === 3) setTimeout(() => confetti(2500, 0.7), 1000);
+  if (stars === 3 && !reduceMotion()) setTimeout(() => confetti(2500, 0.7), 1000);
   $('fs-go').onclick = () => { $('floorsum').classList.add('hidden'); done(); };
 }
 
@@ -490,6 +495,7 @@ function endSolo(kind) {
   else if (s.mode === 'daily') { const d = (records.daily ||= {}); const old = d[s.key]; if (!old || s.score > old.score) { d[s.key] = { score: s.score, stars: s.stars }; rec = true; } }
   else { const old = records.endless; if (!old || floorReached > old.floor || (floorReached === old.floor && s.score > old.score)) { records.endless = { floor: floorReached, score: s.score }; rec = true; } else if (s.score > old.score) records.endless = { ...old, score: s.score }; }
   saveRecords();
+  try { acct.submitScore({ mode: s.mode, score: s.score, floorReached, floors: s.floors || (s.mode==='endless'?floorReached: (game.levels.length)), stars: s.stars, hints: game.run.hints, timeMs: Math.round(game.run.time*1000) }); } catch {}
   $('vic-title').innerHTML = kind === 'win' ? 'YOU <span>DELVED</span> TO THE CORE' : 'RUN <span>OVER</span>';
   $('vic-stats').textContent = s.mode === 'endless'
     ? `You reached floor ${floorReached} · score ${fmtN(s.score)} · ${s.stars}★`
@@ -497,7 +503,7 @@ function endSolo(kind) {
   $('vic-rec').innerHTML = rec ? '<b class="newbest">NEW PERSONAL BEST!</b>' : '';
   $('victory').classList.remove('hidden');
   audio.play(kind === 'win' ? 'finish' : 'fail');
-  if (rec || kind === 'win') confetti(5000, 1.4);
+  if ((rec || kind === 'win') && !reduceMotion()) confetti(5000, 1.4);
 }
 
 function goToMenu() {
@@ -519,7 +525,7 @@ function goToMenu() {
   game.multi = false; game.room = null; game.floors = 5;
   game.solo = null; game.endless = null; updateSoloHud();
   $('solo').classList.add('hidden'); $('floorsum').classList.add('hidden');
-  game.mp = { board: [], startedAt: 0, finished: false, over: false };
+  game.mp = { board: [], startedAt: 0, finished: false, over: false, finishAt: 0 };
   outbox.length = 0;
   clearRun();
   document.exitPointerLock?.();
@@ -538,6 +544,7 @@ function slayMonster(mo) {
   ls.slain.add(mo.def.id);
   audio.play(mo.isBoss ? 'boss' : 'slay');
   if (game.solo) soloAward(mo.isBoss ? 300 : 100, true);
+  haptics.bugFixed();
   if (!mo.isBoss) {
     toast(`Bug squashed: ${mo.def.name}`, 'good');
     const done = level.monsters.filter((m) => ls.slain.has(m.id)).length;
@@ -547,7 +554,7 @@ function slayMonster(mo) {
         if (game.dungeon !== d) return;
         d.openGate();
         ls.gateOpen = true;
-        d.state.shake = 1;
+        d.state.shake = reduceMotion() ? 0 : 1;
         audio.play('gate');
         toast('The boss gate grinds open!', 'good');
         updateHud();
@@ -555,6 +562,7 @@ function slayMonster(mo) {
     }
   } else {
     toast(`${mo.def.name} is DEFEATED`, 'good');
+    haptics.bossDefeated();
     const last = game.levelIndex >= game.floors - 1;
     setTimeout(() => {
       if (game.dungeon !== d) return;
@@ -566,7 +574,7 @@ function slayMonster(mo) {
       game.unlocked = Math.max(game.unlocked, Math.min(5, level.id + 1));
       persist();
     } else if (last) {
-      sendRel('finished', {});
+      sendRel('finished', { roundId: game.room?.roundId });
     }
   }
   reportProgress();
@@ -583,16 +591,19 @@ function openEditor(mo) {
   audio.play('open');
   audio.setDuck(0.3);
   const clue = level.clues.find((c) => c.for === mo.def.id);
+  const hintsEnabled = !(game.multi && game.room && game.room.hintsEnabled === false);
   editor.show(mo, {
     code: ls.codes[mo.def.id] ?? mo.def.code,
     hint: clue && ls.clues.has(clue.id) ? clue.text : null,
     slain: ls.slain.has(mo.def.id),
     bossHeads: ls.heads,
+    hintsEnabled,
     onChange: (c) => { ls.codes[mo.def.id] = c; saveRun(); },
-    onHintUsed: () => { ls.hints++; game.run.hints++; },
+    onHintUsed: () => { if (!hintsEnabled) return; ls.hints++; game.run.hints++; },
     onResult: ({ allPass, groups, crashed }) => {
       if (game.ls !== ls) return;
       audio.play(crashed ? 'error' : allPass ? 'pass' : 'fail');
+      if (!allPass) haptics.submitFail();
       if (mo.isBoss) {
         for (const g of groups) {
           if (!ls.heads.has(g)) {
@@ -657,7 +668,7 @@ function proceedDescend() {
         game.mode = 'results';
         ui.showResults(game.mp.board, game.floors, game.youId, !!game.mp.over);
         const me = game.mp.board.find((e) => e.id === game.youId);
-        if (me && me.rank === 1) confetti(5000, 1.4);
+        if (me && me.rank === 1 && !reduceMotion()) confetti(5000, 1.4);
       } else {
         endSolo('win');
       }
@@ -720,6 +731,16 @@ function rollDown() {
 const playerList = () => [...lobby.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, away: !!p.away }));
 const sendHello = () => net.send('hello', { name: profile.name || 'Coder', color: profile.color, token });
 const showReconnect = (on) => $('reconnect').classList.toggle('hidden', !on);
+const inviteCode = (() => { const c = (new URLSearchParams(location.search).get('join')||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,5); return c || null; })();
+let pendingInviteCode = inviteCode;
+function clearInviteParam(){ const u=new URL(location.href); if(!u.searchParams.has('join')) return; u.searchParams.delete('join'); history.replaceState({},'',u); }
+function applySettings(){
+  ui.applySettings();
+  audio.setMusic(settings.music);
+  audio.setSfx(settings.sfx);
+  haptics.configure({ enabled: settings.vibrate !== false, reducedMotion: !!settings.reduceMotion });
+}
+const reduceMotion = () => !!settings.reduceMotion;
 
 function enterLobby(room, players, youId) {
   game.youId = youId;
@@ -737,7 +758,7 @@ function enterLobby(room, players, youId) {
   const me = lobby.players.get(youId);
   if (me) { me.yaw = Math.PI; me.tyaw = Math.PI; camera.position.set(me.x, 3.2, me.z + 5.6); }
   player.yaw = 0; player.pitch = -0.3;
-  ui.showLobby(room);
+  ui.showLobby(room, youId);
   ui.renderPlayers(playerList(), room.hostId, youId);
   game.mode = 'lobby';
   audio.setTheme('lobby');
@@ -767,22 +788,31 @@ net.on('hello_ok', (m) => {
   }
 });
 net.on('rooms', (m) => { if (game.mode === 'menu') ui.renderRooms(m.rooms); });
-net.on('error', (m) => { ui.joinError(m.message); toast(m.message); });
+net.on('error', (m) => {
+  ui.joinError(m.message, m.code);
+  if (m.code === 'started' || m.code === 'full' || m.code === 'locked' || m.code === 'not_found' || m.code === 'wrong_code' || m.code === 'kicked') {
+    const url = new URL(location.href); url.searchParams.delete('join'); history.replaceState({}, '', url);
+  }
+  toast(m.message);
+});
 net.on('joined', (m) => {
   enterLobby(m.room, m.players, m.you);
+  clearInviteParam(); pendingInviteCode = null;
   if (m.resumed) { toast('Welcome back! You are in your dungeon again.', 'good'); flushOutbox(); }
   else audio.play('join');
 });
 net.on('resume_run', (m) => {
+  clearInviteParam(); pendingInviteCode = null;
   game.youId = m.you;
   game.floors = m.floors;
   game.mp.board = m.board;
   game.mp.over = false;
+  game.mp.finishAt = m.room.finishAt || 0;
   game.mp.startedAt = performance.now() - m.elapsed;
   if (['play', 'editor', 'transition', 'results'].includes(game.mode) && game.room && game.room.id === m.room.id) {
     // same page, only the socket dropped: local state is intact
     game.room = m.room;
-    if (game.mode !== 'results') ui.showBoard(m.board, m.floors, m.you, bugsInLevel);
+    if (game.mode !== 'results') ui.showBoard(m.board, m.floors, m.you, bugsInLevel, { finishAt: game.mp.finishAt });
     flushOutbox(); reportProgress();
     toast('Reconnected', 'good');
     return;
@@ -798,12 +828,12 @@ net.on('resume_run', (m) => {
     return;
   }
   const snap = loadRun();
-  const usable = snap && snap.roomId === m.room.id && snap.level >= (e ? e.level : 0) ? snap : null;
+  const usable = snap && snap.roomId === m.room.id && snap.roundId === m.room.roundId && snap.level >= (e ? e.level : 0) ? snap : null;
   const floor = usable ? usable.level : e ? e.level : 0;
   ui.showMenu(false);
   enterRun(m.room, m.floors, floor, usable);
   // catch the server up on floors finished while offline
-  if (usable && e) for (let l = e.level + 1; l <= usable.level; l++) sendRel('progress', { level: l, bugs: 0 });
+  if (usable && e) for (let l = e.level + 1; l <= usable.level; l++) sendRel('progress', { level: l, bugs: 0, roundId: m.room.roundId });
   reportProgress();
   toast(usable ? 'Welcome back! Your run was restored.' : 'Welcome back! You rejoined the race.', 'good');
 });
@@ -860,14 +890,16 @@ net.on('countdown', (m) => {
 });
 net.on('countdown_cancel', () => { ui.setCountdown(null); ui.chat(null, null, 'Countdown cancelled.', true); });
 net.on('begin', (m) => {
-  if (game.mode !== 'lobby') return;
+  if (game.mode !== 'lobby' && !(game.mode === 'results' && game.room && m.room && game.room.id === m.room.id)) return;
   ui.setCountdown(null);
   audio.play('go');
+  haptics.raceStart();
   game.floors = m.floors;
   game.multi = true;
   if (m.room) game.room = m.room;
-  game.mp = { board: m.board, startedAt: performance.now(), finished: false, over: false };
+  game.mp = { board: m.board, startedAt: performance.now(), finished: false, over: false, finishAt: 0 };
   clearRun();
+  outbox.length = 0;
   $('fade').classList.add('on');
   setTimeout(() => {
     if (!game.multi || !game.room) return;
@@ -876,31 +908,161 @@ net.on('begin', (m) => {
   }, 700);
 });
 net.on('board', (m) => {
+  if (m.roundId && game.room && game.room.roundId && m.roundId !== game.room.roundId) return;
   game.mp.board = m.board;
   if (m.over) game.mp.over = true;
-  if (game.mode === 'results') ui.showResults(m.board, m.floors, game.youId, !!m.over);
-  else if (game.multi && game.mode !== 'lobby') ui.showBoard(m.board, m.floors, game.youId, bugsInLevel);
+  if (m.finishAt !== undefined) game.mp.finishAt = m.finishAt || 0;
+  if (game.mode === 'results') ui.showResults(m.board, m.floors, game.youId, !!m.over, { isHost: game.room && game.room.hostId === game.youId, reason: m.reason });
+  else if (game.multi && game.mode !== 'lobby') ui.showBoard(m.board, m.floors, game.youId, bugsInLevel, { finishAt: game.mp.finishAt });
 });
 net.on('finish', (m) => {
+  if (m.roundId && game.room && game.room.roundId && m.roundId !== game.room.roundId) return;
   if (m.id === game.youId) { game.mp.finished = true; audio.play('finish'); toast(`You finished #${m.rank} in ${fmtMs(m.time)}!`, 'good'); }
   else toast(`${m.name} finished #${m.rank}`);
 });
 net.on('left', () => { if (game.mode !== 'menu') goToMenu(); });
 
+net.on('room_settings', (m) => {
+  if (!game.room || (m.room && m.room.id !== game.room.id)) return;
+  game.room = { ...game.room, ...m.room };
+  ui.updateRoom(game.room);
+  if (m.room && m.room.hintsEnabled === false) toast('Hints disabled by host (casual setting).');
+});
+
+net.on('kicked', (m) => {
+  toast(m.message || 'You were removed from this dungeon.');
+  clearInviteParam(); pendingInviteCode = null;
+  goToMenu();
+});
+
+net.on('finish_window', (m) => {
+  if (m.roundId && game.room && game.room.roundId && m.roundId !== game.room.roundId) return;
+  game.mp.finishAt = m.finishAt || 0;
+  const sec = Math.max(0, Math.ceil((game.mp.finishAt - Date.now()) / 1000));
+  toast(`First finisher in. Race ends in ${sec}s.`);
+});
+
+net.on('rematch', (m) => {
+  if (!m.room) return;
+  clearRun(); outbox.length = 0;
+  game.mp = { board: [], startedAt: 0, finished: false, over: false, finishAt: 0 };
+  enterLobby(m.room, m.players, m.you);
+  ui.chat(null, null, 'Rematch! New dungeon, new round.', true);
+  toast('Rematch: new round started.');
+});
+
 ui.init({
   profileChanged: () => { if (net.open && !game.room) sendHello(); },
-  create: (name, floors, mode, bonus) => net.send('create', { name, floors, mode, bonus }),
+  settingsChanged: () => applySettings(),
+  create: (name, floors, mode, bonus, finishCloseSec) => net.send('create', { name, floors, mode, bonus, finishCloseSec }),
   library: () => learn.openLibrary(),
   rules: () => learn.openRules(),
-  join: (roomId, code) => net.send('join', { roomId, code }),
+  join: (roomId, code) => {
+    if (game.room) { ui.joinError('Leave your current dungeon first.', 'in_room'); return; }
+    if (!profile.name) { ui.joinError('Enter your name before joining.'); return; }
+    net.send('join', { roomId, code });
+  },
   solo: () => openSolo(),
   start: () => net.send('start'),
   cancel: () => net.send('cancel'),
+  roomSettings: (patch) => net.send('room_settings', patch),
+  kick: (id) => net.send('kick', { id }),
+  rematch: () => net.send('rematch'),
   leave: () => askLeave(),
   leaveNow: () => { if (net.open) net.send('leave'); else goToMenu(); },
   chat: (text) => net.send('chat', { text }),
 });
+applySettings();
 ui.setOnline(false);
+if (pendingInviteCode) ui.setInvite(pendingInviteCode);
+
+// Accounts (Phase 1A): optional. Guest play works even if unavailable.
+const acctMsg = (t, bad=false) => { const el=$('acct-msg'); if(el){ el.textContent=t; el.style.color = bad ? '#ff9a6a' : ''; } };
+const showRecoveryCode = (code, note) => {
+  const box = $('acct-recovery-box'); const codeEl = $('acct-recovery-code');
+  if (code) { box?.classList.remove('hidden'); if (codeEl) codeEl.textContent = code; acctMsg(note || 'Save this recovery code now. It is shown only once.'); }
+  else { box?.classList.add('hidden'); if (codeEl) codeEl.textContent = ''; }
+};
+function showAccount(user) {
+  const logged = !!user;
+  $('acct-logged-out')?.classList.toggle('hidden', logged);
+  $('acct-logged-in')?.classList.toggle('hidden', !logged);
+  if ($('acct-name')) $('acct-name').textContent = user?.displayName || user?.username || '';
+  if ($('acct-status')) $('acct-status').textContent = logged ? 'Signed in. Guest play still works on this device.' : 'Guest mode. Progress is saved on this device.';
+}
+function setAcctTab(tab) {
+  document.querySelectorAll('[data-acct-tab]').forEach((b) => b.classList.toggle('on', b.dataset.acctTab === tab));
+  ['login','signup','recover'].forEach((t) => $('acct-pane-' + t)?.classList.toggle('hidden', t !== tab));
+  acctMsg('');
+}
+async function refreshAccount() {
+  try {
+    const r = await acct.getAccount();
+    if (r.accountsEnabled === false) { showAccount(null); acctMsg('Accounts are not configured on this server. Guest play works.'); return; }
+    if (r.dbDown) { showAccount(null); acctMsg(r.error || 'Accounts unavailable right now. Guest play works.', true); return; }
+    showAccount(r.user);
+    if (r.user?.displayName && !profile.name) { profile.name = r.user.displayName.slice(0,16); $('in-name').value = profile.name; try{localStorage.setItem('debugdepths.profile', JSON.stringify(profile));}catch{} ui.refreshButtons(); }
+  } catch (e) { showAccount(null); acctMsg('Accounts unavailable right now. Guest play works.', true); }
+}
+document.querySelectorAll('[data-acct-tab]').forEach((b) => b.addEventListener('click', () => setAcctTab(b.dataset.acctTab)));
+$('btn-copy-recovery')?.addEventListener('click', async () => {
+  const code = $('acct-recovery-code')?.textContent?.trim(); if (!code) return;
+  try { await navigator.clipboard.writeText(code); acctMsg('Recovery code copied. Save it somewhere safe.'); } catch { acctMsg('Copy failed. Please copy the code manually.'); }
+});
+$('btn-signup')?.addEventListener('click', async () => {
+  try {
+    const username = $('acct-user').value.trim();
+    const password = $('acct-signup-pass').value;
+    const confirm = $('acct-signup-pass2').value;
+    if (password !== confirm) { acctMsg('Passwords do not match.', true); return; }
+    acctMsg('Creating account...');
+    showRecoveryCode('');
+    const r = await acct.signup({ username, password, displayName: profile.name || username });
+    showAccount(r.user);
+    if (r.user?.displayName) { profile.name = r.user.displayName.slice(0,16); $('in-name').value = profile.name; try{localStorage.setItem('debugdepths.profile', JSON.stringify(profile));}catch{} ui.refreshButtons(); }
+    $('acct-signup-pass').value = ''; $('acct-signup-pass2').value = '';
+    showRecoveryCode(r.recoveryCode, 'Account created. Save this recovery code now ? it is shown only once.');
+  } catch (e) { acctMsg(e.message || 'Could not create account.', true); }
+});
+$('btn-login')?.addEventListener('click', async () => {
+  try {
+    acctMsg('Signing in...');
+    const r = await acct.login({ username: $('acct-user').value.trim(), password: $('acct-login-pass').value });
+    showAccount(r.user);
+    if (r.user?.displayName && !profile.name) { profile.name = r.user.displayName.slice(0,16); $('in-name').value = profile.name; try{localStorage.setItem('debugdepths.profile', JSON.stringify(profile));}catch{} ui.refreshButtons(); }
+    acctMsg('Signed in.');
+    $('acct-login-pass').value = '';
+  } catch (e) { acctMsg(e.message || 'Could not sign in.', true); }
+});
+$('btn-logout')?.addEventListener('click', async () => {
+  try { await acct.logout(); } catch {}
+  showAccount(null); showRecoveryCode(''); acctMsg('Signed out. Guest play still works.');
+});
+$('btn-recover')?.addEventListener('click', async () => {
+  try {
+    const newPassword = $('acct-new-pass').value;
+    const confirm = $('acct-new-pass2').value;
+    if (newPassword !== confirm) { acctMsg('New passwords do not match.', true); return; }
+    acctMsg('Resetting password...');
+    showRecoveryCode('');
+    const r = await acct.recover({ username: $('acct-user').value.trim(), recoveryCode: $('acct-recovery').value.trim(), newPassword });
+    showAccount(null);
+    $('acct-login-pass').value = ''; $('acct-new-pass').value = ''; $('acct-new-pass2').value = ''; $('acct-recovery').value = '';
+    showRecoveryCode(r.recoveryCode, 'Password reset. Save this NEW recovery code now ? it is shown only once.');
+    setAcctTab('login');
+  } catch (e) { acctMsg(e.message || 'Could not reset password.', true); }
+});
+const accountModal = $('account-modal');
+const openAccount = () => { accountModal?.classList.remove('hidden'); showRecoveryCode($('acct-recovery-code')?.textContent?.trim() || ''); refreshAccount(); };
+const closeAccount = () => accountModal?.classList.add('hidden');
+$('btn-account')?.addEventListener('click', openAccount);
+$('acct-close')?.addEventListener('click', closeAccount);
+accountModal?.addEventListener('click', (e) => { if (e.target === accountModal) closeAccount(); });
+const settingsModal = $('settings-modal');
+$('btn-settings')?.addEventListener('click', () => settingsModal?.classList.remove('hidden'));
+$('settings-close')?.addEventListener('click', () => settingsModal?.classList.add('hidden'));
+settingsModal?.addEventListener('click', (e) => { if (e.target === settingsModal) settingsModal.classList.add('hidden'); });
+refreshAccount();
 
 $('sq-floors').addEventListener('input', () => { $('sq-val').textContent = $('sq-floors').value; openSolo(); });
 $('sq-go').addEventListener('click', () => startSoloRun('quick'));
@@ -1071,12 +1233,17 @@ function stepAutoWalk(dt) {
   if (Math.hypot(touch.x, touch.y) > 0.15 || (a.type === 'monster' && !a.mo.alive) || (a.type === 'clue' && a.c.taken)) { autoWalk = null; return false; }
   const dx = a.x - player.x, dz = a.z - player.z, dist = Math.hypot(dx, dz);
   if (dist <= a.goal) { target = { ...a, dist }; autoWalk = null; interact(); return false; }
-  const want = Math.atan2(-dx, -dz);
+  // side chambers: go through the archway instead of walking into its wall
+  let tx = a.x, tz = a.z;
+  if (Math.abs(player.x) > 6 && Math.abs(a.z - player.z) > 1.2) { tx = Math.sign(player.x) * 5.4; tz = player.z; }
+  else if (Math.abs(a.x) > 6 && Math.abs(a.z - player.z) > 1.2) { tx = Math.sign(a.x) * 5.4; tz = a.z; }
+  const wx = tx - player.x, wz = tz - player.z, wdist = Math.hypot(wx, wz) || 1;
+  const want = Math.atan2(-wx, -wz);
   let diff = want - player.yaw; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
   player.yaw += diff * Math.min(1, dt * 8);
   player.pitch += (-0.05 - player.pitch) * Math.min(1, dt * 3);
   const sp = (touch.sprint ? 6.2 : 4.2) * dt * action.speedMul();
-  const mx = (dx / dist) * sp, mz = (dz / dist) * sp;
+  const mx = (wx / wdist) * sp, mz = (wz / wdist) * sp;
   const ox = player.x, oz = player.z;
   if (d.canStand(player.x + mx, player.z)) player.x += mx;
   if (d.canStand(player.x, player.z + mz)) player.z += mz;
@@ -1237,7 +1404,7 @@ function frame() {
   }
 
   const bobY = Math.sin(player.bob) * 0.045;
-  const sh = d.state.shake;
+  const sh = reduceMotion() ? 0 : d.state.shake;
   camera.position.set(
     player.x + (sh ? (Math.random() - 0.5) * sh * 0.12 : 0),
     1.7 + bobY + (sh ? (Math.random() - 0.5) * sh * 0.1 : 0),
@@ -1263,4 +1430,4 @@ sndBtn.addEventListener('click', (e) => { e.stopPropagation(); audio.unlock(); a
 ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => audio.unlock(), { capture: true }));
 document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('button') && e.target.id !== 'snd') audio.play('click'); }, true);
 
-window.__dd = { startBonus, rollDown, descend, learn, bonus, action, camera, game, player, get LEVELS() { return game.levels; }, setDungeon, randomSeed, audio, editor, runner, slayMonster, startGame, net, lobby, ui, profile };
+window.__dd = { startBonus, rollDown, descend, learn, bonus, action, camera, game, player, get LEVELS() { return game.levels; }, setDungeon, randomSeed, audio, editor, runner, slayMonster, startGame, net, lobby, ui, profile, acct };

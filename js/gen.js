@@ -1,11 +1,12 @@
 // Dungeon generator: builds a different set of floors for every run from the puzzle bank.
 //   buildDungeon({ seed, floors }) -> levels[]   (same shape as the hand-written levels in levels.js)
+import { BANK0 } from './bank0.js';
 import { BANK1 } from './bank1.js';
 import { BANK2 } from './bank2.js';
 import { BANK3 } from './bank3.js';
 import { LEVELS as CLASSIC } from './levels.js';
 
-export const BANK = [...BANK1, ...BANK2, ...BANK3];
+export const BANK = [...BANK0, ...BANK1,...BANK2, ...BANK3];
 
 // ───────────── seeded random ─────────────
 export function hashSeed(...parts) {
@@ -57,7 +58,13 @@ const INTROS = [
 ];
 const THEME_POOL = CLASSIC.map((l) => l.theme);
 
-const tierOf = (i, n) => 1 + Math.floor((i * 5) / n);
+/**
+ * The curriculum ramp. Floor 1 is always the warm-up (tier 0: variables, maths, if/else), then tiers climb
+ * step by step: 1 loops & strings, 2 dicts, 3 classes & recursion, 4 slicing & errors, 5 algorithms.
+ */
+export const tierForFloor = (i, n) => Math.round((i * Math.min(5, n - 1)) / Math.max(1, n - 1));
+// hand-written floors (indexes into CLASSIC) that belong to each tier; none are beginner enough for the warm-up
+const CLASSIC_BY_TIER = [[], [0], [1], [2, 3, 4], [5, 6, 7], [8, 9]];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 function expand(s, name) { return s.split('{fn}').join(name); }
@@ -79,15 +86,16 @@ function instantiate(entry, r, usedVariants) {
   };
 }
 
-function pickEntries(r, tier, count, usedEntries, filter = () => true) {
-  const near = BANK.filter((e) => Math.abs(e.tier - tier) <= 1 && filter(e));
+// Never picks above the floor's tier. When the tier runs short it reaches one tier DOWN (then repeats), not up.
+function pickEntries(r, tier, count, usedEntries, filter = () => true, onFloor = new Set()) {
+  const near = BANK.filter((e) => e.tier <= tier && e.tier >= tier - 1 && filter(e) && !onFloor.has(e.id));
   const exact = r.shuffle(near.filter((e) => e.tier === tier));
-  const adj = r.shuffle(near.filter((e) => e.tier !== tier));
-  const ordered = [...exact, ...adj];
+  const lower = r.shuffle(near.filter((e) => e.tier !== tier));
+  const ordered = [...exact, ...lower];
   const fresh = ordered.filter((e) => !usedEntries.has(e.id));
   const stale = ordered.filter((e) => usedEntries.has(e.id));
   const out = [...fresh, ...stale].slice(0, count);
-  out.forEach((e) => usedEntries.add(e.id));
+  out.forEach((e) => { usedEntries.add(e.id); onFloor.add(e.id); });
   return out;
 }
 
@@ -103,16 +111,22 @@ function jitterTheme(r, base) {
 function makeLayout(r) {
   const pillarZ = [0, -8, -16, -24, -32].filter(() => !r.chance(0.2));
   const torchZ = [3, -5, -13, -21, -29, -32].map((z) => [r.chance(0.5) ? 1 : -1, z + r.int(-1, 1)]);
-  return { pillarZ, torchZ, rubble: r.int(30, 80), beams: r.chance(0.8) };
+  // two side chambers branch off the hall, placed between the pillars
+  const alcoves = r.shuffle([-12, -20, -28]).slice(0, 2).map((z) => ({ z, side: r.chance(0.5) ? 1 : -1 }));
+  return { pillarZ, torchZ, alcoves, rubble: r.int(30, 80), beams: r.chance(0.8) };
 }
 
 function placeMonsters(r, monsters) {
   const zs = r.shuffle([-5, -13, -22]);
   monsters.forEach((m, k) => { m.pos = [clamp(r.float(-2.3, 2.3), -2.3, 2.3), zs[k] + r.int(-1, 1)]; });
 }
-function placeClues(r, clues) {
-  const zs = r.shuffle([-9, -17, -26, -31]);
-  clues.forEach((c, k) => { c.pos = [(r.chance(0.5) ? 1 : -1) * 4.7, zs[k]]; });
+// scrolls hide in the side chambers first; the rest stand along the hall walls
+function placeClues(r, clues, alcoves = []) {
+  const zs = r.shuffle([-7, -16, -24, -32]);
+  r.shuffle(clues).forEach((c, k) => {
+    if (alcoves[k]) c.pos = [alcoves[k].side * 8.4, alcoves[k].z];
+    else c.pos = [(r.chance(0.5) ? 1 : -1) * 4.7, zs[k]];
+  });
 }
 
 function creature(r, def) {
@@ -121,18 +135,20 @@ function creature(r, def) {
   def.glow = r.pick(GLOWS);
 }
 
-function genLevel(r, i, n, used) {
-  const tier = tierOf(i, n);
-  const bossBugs = tier === 1 ? 3 : tier === 2 ? r.pick([3, 4]) : tier === 3 ? r.pick([3, 4]) : tier === 4 ? r.pick([4, 4, 5]) : r.pick([4, 5, 5]);
-  const bossEntries = pickEntries(r, tier, bossBugs, used.entries, (e) => e.boss);
-  const minionEntries = pickEntries(r, tier, 2, used.entries);
-  const fogEntry = pickEntries(r, tier, 1, used.entries, (e) => e.fog)[0] || pickEntries(r, tier, 1, used.entries)[0];
+function genLevel(r, i, tier, used) {
+  const bossBugs = tier === 0 ? 2 : tier === 1 ? 3 : tier <= 3 ? r.pick([3, 4]) : tier === 4 ? r.pick([4, 4, 5]) : r.pick([4, 5, 5]);
+  const onFloor = new Set();
+  const bossEntries = pickEntries(r, tier, bossBugs, used.entries, (e) => e.boss, onFloor);
+  const minionEntries = pickEntries(r, tier, 2, used.entries, undefined, onFloor);
+  // hidden-test "fog" beasts only appear once the player has met loops and strings
+  const foggy = tier >= 2;
+  const third = (foggy && pickEntries(r, tier, 1, used.entries, (e) => e.fog, onFloor)[0]) || pickEntries(r, tier, 1, used.entries, undefined, onFloor)[0];
   const place = `${r.pick(PLACE_A)} ${r.pick(PLACE_B)}`;
   const id = i + 1;
 
-  const minions = [...minionEntries, fogEntry].map((e, k) => {
+  const minions = [...minionEntries, third].map((e, k) => {
     const inst = instantiate(e, r, used.variants);
-    const fog = k === 2;
+    const fog = foggy && k === 2 && e.fog;
     const def = {
       id: `f${id}m${k + 1}`, name: '', fog,
       title: fog ? `The Hidden ${inst.tag} Problem (print debugging!)` : `The ${inst.tag} Problem`,
@@ -158,17 +174,19 @@ function genLevel(r, i, n, used) {
     hint: bossInst.map((b) => b.hint).join(' · '), tag: 'Boss',
   };
   boss.title = `Boss: ${boss.name}`;
-  boss.name = boss.name;
 
   const clues = [...minions, boss].map((m, k) => ({ id: `f${id}c${k + 1}`, for: m.id, text: m.hint }));
+  const layout = makeLayout(r);
   placeMonsters(r, minions);
-  placeClues(r, clues);
+  placeClues(r, clues, layout.alcoves);
 
   const topics = [...new Set([...minions.map((m) => m.tag), ...bossInst.map((b) => b.tag)])].slice(0, 4).join(', ');
+  const flavour = r.pick(INTROS);
+  const intro = tier === 0 ? 'A warm-up floor: variables, maths and if statements. Walk up to a creature and fix its code.' : flavour;
   return {
-    id, name: place, subtitle: `Floor ${id} · ${topics}`, intro: r.pick(INTROS),
+    id, name: place, subtitle: `Floor ${id} · ${topics}`, intro,
     theme: jitterTheme(r, r.pick(THEME_POOL)), texSeed: r.int(1, 99999),
-    layout: makeLayout(r), monsters: minions, boss, clues, generated: true,
+    layout, monsters: minions, boss, clues, generated: true,
   };
 }
 
@@ -180,12 +198,12 @@ function adaptClassic(r, src, i) {
   l.texSeed = r.int(1, 99999);
   l.layout = makeLayout(r);
   placeMonsters(r, l.monsters);
-  placeClues(r, l.clues);
+  placeClues(r, l.clues, l.layout.alcoves);
   return l;
 }
 
 /**
- * Build `floors` levels. Difficulty rises with depth (tier 1..5 spread over the floors).
+ * Build `floors` levels. Difficulty rises with depth (tier 0 on floor 1, up to tier 5).
  * Same seed => same dungeon (so players of a "shared" dungeon see identical floors).
  */
 export function buildDungeon({ seed, floors }) {
@@ -194,26 +212,25 @@ export function buildDungeon({ seed, floors }) {
   const classicUsed = new Set();
   const out = [];
   for (let i = 0; i < floors; i++) {
-    const tier = tierOf(i, floors);
-    const candidates = [2 * (tier - 1), 2 * (tier - 1) + 1].filter((k) => !classicUsed.has(k));
+    const tier = tierForFloor(i, floors);
+    const candidates = CLASSIC_BY_TIER[tier].filter((k) => !classicUsed.has(k));
     if (candidates.length && r.chance(0.22)) {
       const k = r.pick(candidates);
       classicUsed.add(k);
       out.push(adaptClassic(r, CLASSIC[k], i));
-    } else out.push(genLevel(r, i, floors, used));
+    } else out.push(genLevel(r, i, tier, used));
   }
   return out;
 }
 /**
- * Endless mode: floors are generated one at a time, forever. Difficulty ramps up slowly (tier 5 from about floor 13),
- * and from floor 10 on bosses carry an extra bug or two.
+ * Endless mode: floors are generated one at a time, forever. Difficulty ramps up slowly from the warm-up tier
+ * (tier 5 from about floor 11).
  */
 export function endlessGenerator(seed) {
   const used = { entries: new Set(), variants: new Set() };
   return (i) => {
     const r = makeRng(hashSeed(seed, 'endless', i));
-    const k = Math.min(9, Math.floor(i * 0.72));
-    const lvl = genLevel(r, k, 10, used);
+    const lvl = genLevel(r, i, Math.min(5, Math.ceil(i * 0.42)), used);
     lvl.id = i + 1;
     lvl.subtitle = `Floor ${i + 1} · ${lvl.subtitle.split('·')[1]?.trim() || ''}`;
     return lvl;

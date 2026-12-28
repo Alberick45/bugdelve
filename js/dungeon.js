@@ -8,6 +8,25 @@ export const TUNNEL = { x0: -2.5, x1: 2.5, z0: -38, z1: -34, h: 4.6 };
 export const ROOM = { x0: -11, x1: 11, z0: -64, z1: -38, h: 10 };
 export const SPAWN = { x: 0, z: 5.5 };
 export const PORTAL_POS = { x: 0, z: -59 };
+export const ALCOVE = { half: 2, depth: 4, h: 4.2 };
+
+// a torn cloth banner in the floor's accent colour
+function bannerTexture(accent) {
+  const c = document.createElement('canvas'); c.width = 128; c.height = 256;
+  const g = c.getContext('2d');
+  const col = new THREE.Color(accent).multiplyScalar(0.45);
+  g.fillStyle = `#${col.getHexString()}`;
+  g.beginPath();
+  g.moveTo(8, 0); g.lineTo(120, 0); g.lineTo(120, 232); g.lineTo(92, 214); g.lineTo(64, 252); g.lineTo(36, 214); g.lineTo(8, 232);
+  g.closePath(); g.fill();
+  for (let x = 8; x < 120; x += 14) { g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(x, 0, 6, 232); }
+  g.strokeStyle = 'rgba(232,200,130,0.7)'; g.lineWidth = 4; g.strokeRect(18, 14, 92, 188);
+  g.fillStyle = 'rgba(232,200,130,0.85)'; g.font = 'bold 54px Georgia, serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('{ }', 64, 108);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 const rand = (a, b) => a + Math.random() * (b - a);
 
@@ -39,6 +58,7 @@ class Particles {
     for (let i = 0; i < max; i++) this.pos[i * 3 + 1] = -100;
   }
   burst(x, y, z, color, count = 60, speed = 3) {
+    if (document.body.classList.contains('reduce-motion')) { count = Math.min(count, 8); speed *= 0.4; }
     const c = new THREE.Color(color);
     for (let n = 0; n < count; n++) {
       const i = this.next++ % this.max;
@@ -50,6 +70,8 @@ class Particles {
     }
   }
   update(dt) {
+    const reduce = document.body.classList.contains('reduce-motion');
+    if (reduce) dt *= 0.35;
     for (let i = 0; i < this.max; i++) {
       if (this.life[i] <= 0) continue;
       this.life[i] -= dt;
@@ -58,6 +80,7 @@ class Particles {
       this.pos[i * 3] += this.vel[i * 3] * dt;
       this.pos[i * 3 + 1] += this.vel[i * 3 + 1] * dt;
       this.pos[i * 3 + 2] += this.vel[i * 3 + 2] * dt;
+      if (reduce && this.life[i] > 0.2) this.life[i] -= dt * 2;
       if (this.life[i] <= 0) this.pos[i * 3 + 1] = -100;
       this.col[i * 3] *= 0.5 + k * 0.5; this.col[i * 3 + 1] *= 0.5 + k * 0.5; this.col[i * 3 + 2] *= 0.5 + k * 0.5;
     }
@@ -157,9 +180,46 @@ export function buildLevel(level, renderer) {
   const hl = HALL.z1 - HALL.z0, hz = (HALL.z0 + HALL.z1) / 2, hw = HALL.x1 - HALL.x0;
   addPlane(hw, hl, floorMat, 0, 0, hz, -Math.PI / 2, 0);
   addPlane(hw, hl, ceilMat, 0, HALL.h, hz, Math.PI / 2, 0);
-  addPlane(hl, HALL.h, wallMat, HALL.x0, HALL.h / 2, hz, 0, Math.PI / 2);
-  addPlane(hl, HALL.h, wallMat, HALL.x1, HALL.h / 2, hz, 0, -Math.PI / 2);
+  // side walls are built in segments so chambers can open off the hall
+  const alcoves = level.layout?.alcoves || [];
+  const trimMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(...th.wall.map((v) => (v / 255) * 0.75)), roughness: 0.9, flatShading: true });
+  const addBox = (w, h, d, mat, x, y, z) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x, y, z);
+    m.castShadow = m.receiveShadow = true;
+    root.add(m);
+    return m;
+  };
+  for (const s of [-1, 1]) {
+    const x = s < 0 ? HALL.x0 : HALL.x1, ry = s < 0 ? Math.PI / 2 : -Math.PI / 2;
+    const run = (a, b) => {
+      if (b - a < 0.05) return;
+      addPlane(b - a, HALL.h, wallMat, x, HALL.h / 2, (a + b) / 2, 0, ry);
+      addBox(0.3, 0.45, b - a, trimMat, x - s * 0.1, 0.22, (a + b) / 2);       // plinth
+      addBox(0.34, 0.3, b - a, trimMat, x - s * 0.1, HALL.h - 0.9, (a + b) / 2); // cornice
+    };
+    let from = HALL.z0;
+    for (const al of alcoves.filter((q) => q.side === s).sort((a, b) => a.z - b.z)) {
+      const z0 = al.z - ALCOVE.half, z1 = al.z + ALCOVE.half, mid = s * (HALL.x1 + ALCOVE.depth / 2);
+      run(from, z0);
+      from = z1;
+      addPlane(z1 - z0, HALL.h - ALCOVE.h, wallMat, x, ALCOVE.h + (HALL.h - ALCOVE.h) / 2, al.z, 0, ry);
+      addPlane(ALCOVE.depth, z1 - z0, floorMat, mid, 0.002, al.z, -Math.PI / 2, 0);
+      addPlane(ALCOVE.depth, z1 - z0, ceilMat, mid, ALCOVE.h, al.z, Math.PI / 2, 0);
+      addPlane(z1 - z0, ALCOVE.h, wallMat, s * (HALL.x1 + ALCOVE.depth), ALCOVE.h / 2, al.z, 0, ry);
+      addPlane(ALCOVE.depth, ALCOVE.h, wallMat, mid, ALCOVE.h / 2, z0, 0, 0);
+      addPlane(ALCOVE.depth, ALCOVE.h, wallMat, mid, ALCOVE.h / 2, z1, 0, Math.PI);
+      // stone archway
+      [z0, z1].forEach((jz) => addBox(0.5, ALCOVE.h, 0.4, trimMat, x, ALCOVE.h / 2, jz));
+      addBox(0.55, 0.45, z1 - z0 + 0.7, trimMat, x, ALCOVE.h + 0.1, al.z);
+      addBox(0.62, 0.6, 0.55, trimMat, x, ALCOVE.h + 0.15, al.z); // keystone
+    }
+    run(from, HALL.z1);
+  }
   addPlane(hw, HALL.h, wallMat, 0, HALL.h / 2, HALL.z1, 0, Math.PI);
+  // archway round the boss gate
+  [-2.7, 2.7].forEach((ax) => addBox(0.5, TUNNEL.h, 0.4, trimMat, ax, TUNNEL.h / 2, HALL.z0 + 0.15));
+  addBox(6, 0.45, 0.45, trimMat, 0, TUNNEL.h + 0.2, HALL.z0 + 0.15);
   // end wall with doorway (opening 5 wide, 4.6 tall)
   const side = (hw - 5) / 2;
   addPlane(side, HALL.h, wallMat, -(2.5 + side / 2), HALL.h / 2, HALL.z0, 0, 0);
@@ -283,7 +343,49 @@ export function buildLevel(level, renderer) {
     flickers.push({ light, spr, core, base: intensity, phase: Math.random() * 10 });
   };
   const hallTorches = level.layout?.torchZ || [[-1, 3], [1, -5], [-1, -13], [1, -21], [-1, -29], [1, -32]];
-  hallTorches.forEach(([s, z]) => addTorch(s * 5.85, 2.7, z, s < 0 ? 0 : Math.PI, 28, 15));
+  hallTorches
+    .filter(([s, z]) => !alcoves.some((a) => a.side === s && Math.abs(a.z - z) < ALCOVE.half + 0.6))
+    .forEach(([s, z]) => addTorch(s * 5.85, 2.7, z, s < 0 ? 0 : Math.PI, 28, 15));
+  alcoves.forEach((a) => addTorch(a.side * (HALL.x1 + ALCOVE.depth - 0.15), 2.5, a.z, a.side < 0 ? 0 : Math.PI, 22, 11));
+
+  // ── Banners, barrels and hanging chains ──
+  const bannerMat = new THREE.MeshStandardMaterial({ map: bannerTexture(th.accent), roughness: 1, transparent: true, side: THREE.DoubleSide });
+  [[-1, -1], [1, -1], [-1, -9], [1, -17], [-1, -25], [1, -25]]
+    .filter(([s, z]) => !alcoves.some((a) => a.side === s && Math.abs(a.z - z) < ALCOVE.half + 0.8))
+    .forEach(([s, z]) => {
+      const b = new THREE.Mesh(new THREE.PlaneGeometry(1.3, 2.6), bannerMat);
+      b.position.set(s * 5.9, 3.7, z);
+      b.rotation.y = s < 0 ? Math.PI / 2 : -Math.PI / 2;
+      root.add(b);
+      addBox(0.12, 0.1, 1.6, ironMat, s * 5.88, 5.05, z);
+    });
+  const addBarrel = (x, z) => {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.32, 0.95, 14), woodMat);
+    b.position.set(x, 0.475, z);
+    b.castShadow = b.receiveShadow = true;
+    root.add(b);
+    [0.16, 0.79].forEach((y) => {
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.355, 0.025, 6, 20), ironMat);
+      hoop.rotation.x = Math.PI / 2; hoop.position.set(x, y, z);
+      root.add(hoop);
+    });
+    obstacles.push({ x, z, r: 0.4 });
+  };
+  alcoves.forEach((a) => {
+    addBarrel(a.side * 9.45, a.z - 1.35);
+    addBarrel(a.side * 8.85, a.z - 1.5);
+    addBarrel(a.side * 9.45, a.z + 1.35);
+  });
+  const linkGeo = new THREE.TorusGeometry(0.09, 0.022, 6, 10);
+  [[-2.8, -10], [3, -23], [-7, -48], [7, -48]].forEach(([x, z]) => {
+    const top = z < ROOM.z1 ? ROOM.h : HALL.h;
+    for (let k = 0; k < 11; k++) {
+      const l = new THREE.Mesh(linkGeo, ironMat);
+      l.position.set(x, top - 0.1 - k * 0.14, z);
+      l.rotation.y = k % 2 ? Math.PI / 2 : 0;
+      root.add(l);
+    }
+  });
   addTorch(-2.45, 2.7, -36, 0, 22, 11); addTorch(2.45, 2.7, -36, Math.PI, 22, 11);
   [[-10.85, -42, 0], [10.85, -42, Math.PI], [-10.85, -52, 0], [10.85, -52, Math.PI], [-10.85, -60, 0], [10.85, -60, Math.PI]].forEach(([x, z, r]) =>
     addTorch(x, 3.2, z, r, 40, 19));
@@ -412,6 +514,12 @@ export function buildLevel(level, renderer) {
     { x0: HALL.x0, x1: HALL.x1, z0: HALL.z0, z1: HALL.z1, on: () => true },
     { x0: TUNNEL.x0, x1: TUNNEL.x1, z0: TUNNEL.z0 - 0.01, z1: TUNNEL.z1 + 0.01, on: () => state.gateOpen },
     { x0: ROOM.x0, x1: ROOM.x1, z0: ROOM.z0, z1: ROOM.z1, on: () => true },
+    // chambers overlap the hall by a metre so the player can walk through the opening
+    ...alcoves.map((a) => ({
+      x0: a.side < 0 ? HALL.x0 - ALCOVE.depth : HALL.x1 - 1,
+      x1: a.side < 0 ? HALL.x0 + 1 : HALL.x1 + ALCOVE.depth,
+      z0: a.z - ALCOVE.half + 0.2, z1: a.z + ALCOVE.half - 0.2, on: () => true,
+    })),
   ];
   const state = { gateOpen: false, gateLift: 0, portalOn: false, shake: 0 };
   const inZone = (x, z) => zones.some((q) => q.on() && x >= q.x0 && x <= q.x1 && z >= q.z0 && z <= q.z1);

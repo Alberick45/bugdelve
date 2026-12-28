@@ -30,7 +30,7 @@ framework or image asset; all 3D content and textures are generated in code.
 | `js/touch.js` | Joystick + look zone + buttons, `isTouch`, visual-viewport tracking (`--vvh`, `--vvt`, body classes) |
 | `js/config.js` | `WS_URL` override for split hosting |
 | `js/levels*.js` | The 10 hand-written floors (also part of the random pool) |
-| `js/gen.js`, `js/bank*.js`, `js/bank_util.js` | **Dungeon generator**: seeded RNG, puzzle bank (61 entries / 176 combinations), floor assembly, layout/theme randomisation |
+| `js/gen.js`, `js/bank*.js`, `js/bank_util.js` | **Dungeon generator**: seeded RNG, puzzle bank (70 entries / 230 combinations), floor assembly, layout/theme randomisation |
 | `js/audio.js` | Web Audio synth: sound effects and generative per-floor / menu / lobby music, mute state |
 
 ## State machine (`game.mode`)

@@ -78,13 +78,14 @@ Add a builder in `js/monsters.js` (return `{ group, eyes, update(t, dt) }`, face
 # The puzzle bank and dungeon generator (what players actually get)
 
 Every run is **generated**: `buildDungeon({ seed, floors })` in `js/gen.js` assembles N floors from the *puzzle bank*
-(`js/bank1.js`, `bank2.js`, `bank3.js`), so no two dungeons are alike. The hand-written floors above remain in the pool
-(about a 1 in 4 chance per floor, adapted to the new theme/layout).
+(`js/bank0.js` to `bank3.js`), so no two dungeons are alike. The hand-written floors above remain in the pool
+(about a 1 in 4 chance per floor after the first, adapted to the new theme/layout).
 
 ## What varies
-- **Puzzles:** per floor, 3 small bugs (the third is a hidden-test "fog" monster) and a boss made of 3 to 5 independent
-  single-bug functions drawn from the bank. Difficulty is a curve over depth: floor `i` of `N` uses tier `1 + floor(5*i/N)`
-  (tier 1 = loops/strings ... tier 5 = generators, decorators, algorithms). Neighbouring tiers are used when a tier runs out.
+- **Puzzles:** per floor, 3 small bugs and a boss made of 2 to 5 independent single-bug functions drawn from the bank.
+  Difficulty is a curve over depth (`tierForFloor`): floor 1 is always the tier 0 warm-up (variables, maths, `if`/`else`),
+  then tiers climb to 5 (tier 1 = loops/strings ... tier 5 = generators, decorators, algorithms). When a tier runs out the
+  generator reaches one tier down, never up. Hidden-test "fog" monsters start at tier 2.
 - **Variants & names:** an entry has several *variants* (different bug, different task) and a pool of function *names*.
 - **Creatures:** shape (beetle, spider, centipede, wasp, larva), body colour, glow colour and names are random.
 - **Layout:** monster stations, clue pedestals (either side), pillar rows, torch positions, rubble, theme palette (with RGB

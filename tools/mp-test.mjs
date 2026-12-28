@@ -113,25 +113,54 @@ ok(C.last('board').board[0].name === 'Alice', 'leaderboard ranks by floor');
 A.send('progress', { level: 4, bugs: 0 }); await sleep(100);
 ok(C.last('board').board.find((e) => e.name === 'Alice').level === 1, 'cannot skip floors');
 
-// ── persistence during a run ──
+// persistence during a run
 A.drop(); await sleep(300);
 ok(B.last('board').board.find((e) => e.name === 'Alice').connected === false, 'board shows a dropped player as away');
 await A.connect(); await sleep(300);
 const rr = A.last('resume_run');
-ok(rr && rr.entry.level === 1 && rr.floors === 6 && rr.room.seed === joined.room.seed && rr.elapsed > 9000 === false, 'reconnecting player gets resume_run with their floor and the seed');
+ok(rr && rr.entry.level === 1 && rr.floors === 6 && rr.room.seed === joined.room.seed && rr.room.roundId === begin.room.roundId, 'reconnecting player gets resume_run with floor, seed and roundId');
 ok(B.last('board').board.find((e) => e.name === 'Alice').connected === true, 'board shows them back');
-for (let l = 2; l < 6; l++) { A.send('progress', { level: l, bugs: 3 }); await sleep(30); }
-A.send('finished'); await sleep(150);
+for (let l = 2; l < 6; l++) { A.send('progress', { level: l, bugs: 3, roundId: begin.room.roundId }); await sleep(30); }
+A.send('finished', { roundId: begin.room.roundId }); await sleep(150);
 ok(A.last('finish')?.rank === 1, 'finish is recorded');
+const fw = A.last('finish_window');
+ok(fw && fw.finishAt > Date.now() && fw.roundId === begin.room.roundId, 'server starts finish window on first finisher');
+A.send('finished', { roundId: begin.room.roundId }); await sleep(100);
+ok(A.all('finish').filter((m) => m.id === A.id).length === 1, 'duplicate finish is ignored');
+const fwAt = fw.finishAt;
 A.drop(); await sleep(300);
 await A.connect(); await sleep(300);
-ok(A.last('resume_run')?.entry.finished === true, 'a finished player who reconnects is told they finished');
-
+const rr2 = A.last('resume_run');
+ok(rr2?.entry.finished === true && rr2.room.finishAt === fwAt, 'refresh during finish window keeps same finishAt');
 C.send('leave'); await sleep(150);
 ok(B.last('board').board.find((e) => e.name === 'Cleo').gone === true, 'explicit leave marks the player as gone');
-B.drop(); await sleep(3600);
-ok(A.last('board')?.over === true, 'run ends once everyone finished, left or timed out (grace)');
-await sleep(150);
+await sleep(Math.max(0, fwAt - Date.now()) + 500);
+const overBoard = A.last('board');
+ok(overBoard?.over === true && overBoard.reason === 'timeout', 'server closes race after finish window');
+const bobRow = overBoard.board.find((e) => e.name === 'Bob');
+ok(bobRow && bobRow.finished && bobRow.dnf && bobRow.level === 0, 'unfinished player ranked by progress as DNF when time runs out');
+
+// rematch (item 2) + kick token block (item 4)
+B.clear(); A.clear();
+A.send('rematch'); await sleep(150);
+ok(!!A.last('error'), 'non-host cannot rematch');
+B.send('rematch'); await sleep(250);
+const rem = B.last('rematch') || A.last('rematch');
+ok(rem && rem.room.roundId && rem.room.roundId !== begin.room.roundId, 'rematch creates a new roundId');
+ok(rem.room.seed !== joined.room.seed, 'rematch generates a new seed');
+ok(rem.players.some((p) => p.id === B.id) && rem.players.some((p) => p.id === A.id), 'connected players return to waiting room on rematch');
+const K = client('KickMe'); await K.connect(); await sleep(150);
+K.send('join', { roomId: rem.room.id, code: rem.room.code }); await sleep(200);
+ok(!!K.last('joined'), 'extra player joins rematched room');
+A.send('kick', { id: K.id }); await sleep(150);
+ok(A.last('error')?.message?.toLowerCase().includes('host'), 'non-host cannot kick');
+B.send('kick', { id: K.id }); await sleep(200);
+ok(K.last('kicked') || K.last('left'), 'host can kick a player');
+K.send('join', { roomId: rem.room.id, code: rem.room.code }); await sleep(200);
+ok(K.last('error')?.code === 'kicked', 'kicked token is blocked from rejoining');
+A.send('leave'); B.send('leave'); await sleep(200);
+
+
 
 // ── shared puzzle mode ──
 D.send('create', { name: 'Same Puzzles', floors: 5, mode: 'shared' }); await sleep(200);
@@ -139,10 +168,9 @@ ok(D.last('joined')?.room.mode === 'shared' && D.last('joined')?.room.bonus === 
 D.send('leave'); await sleep(150);
 D.send('create', { name: 'No Bonus', floors: 5, bonus: false }); await sleep(200);
 ok(D.last('joined')?.room.bonus === false, 'host can switch bonus rounds off');
-D.drop(); await sleep(3700);
-await sleep(200);
+D.send('leave'); await sleep(200);
 const probe = client('Probe'); await probe.connect(); await sleep(200);
-ok((probe.last('rooms')?.rooms || []).length === 0, 'empty waiting room is deleted after the grace period');
+ok((probe.last('rooms')?.rooms || []).length === 0, 'empty waiting room is deleted after everyone leaves');
 [A, B, C, D, probe].forEach((c) => { try { c.ws.close(); } catch {} });
 console.log(fails ? `\n${fails} FAILED` : '\nAll multiplayer protocol checks passed.');
 stop();

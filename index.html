@@ -18,6 +18,7 @@
 </head>
 <body>
   <canvas id="game"></canvas>
+  <div id="vignette" aria-hidden="true"></div>
 
   <div id="hud" class="hidden">
     <div class="hud-box" id="hud-level"></div>
@@ -26,7 +27,7 @@
     <div class="hud-box" id="hud-progress"></div>
     <div class="hud-box" id="hud-clues"></div>
   </div>
-  <div id="board" class="hidden"><div class="bd-title">THE RACE</div><div id="bd-rows"></div></div>
+  <div id="board" class="hidden"><div class="bd-title">THE RACE</div><div id="board-note" class="bd-note hidden"></div><div id="bd-rows"></div></div>
   <div id="crosshair" class="hidden"></div>
   <div id="prompt" class="hidden"></div>
   <div id="plates"></div>
@@ -113,6 +114,69 @@
     </div>
   </div>
 
+    <div id="account-modal" class="overlay hidden">
+    <div class="panel small account-panel">
+      <div class="acct-head"><h2>Account</h2><button id="acct-close" type="button" class="mini">Close</button></div>
+      <p class="hint">Optional. Guest play always works. Don’t use your real name.</p>
+      <div id="acct-status" class="hint">Guest mode. Progress is saved on this device.</div>
+      <div class="acct-tabs">
+        <button type="button" class="acct-tab on" data-acct-tab="login">Log in</button>
+        <button type="button" class="acct-tab" data-acct-tab="signup">Create account</button>
+        <button type="button" class="acct-tab" data-acct-tab="recover">Reset password</button>
+      </div>
+      <div id="acct-logged-out">
+        <label for="acct-user">Username</label>
+        <input id="acct-user" maxlength="20" autocomplete="username" placeholder="username" />
+        <div id="acct-pane-login" class="acct-pane">
+          <label for="acct-login-pass">Password</label>
+          <input id="acct-login-pass" type="password" maxlength="72" autocomplete="current-password" placeholder="password" />
+          <button id="btn-login" type="button" class="primary acct-submit">Log in</button>
+        </div>
+        <div id="acct-pane-signup" class="acct-pane hidden">
+          <label for="acct-signup-pass">Password</label>
+          <input id="acct-signup-pass" type="password" maxlength="72" autocomplete="new-password" placeholder="at least 8 characters" />
+          <label for="acct-signup-pass2">Confirm password</label>
+          <input id="acct-signup-pass2" type="password" maxlength="72" autocomplete="new-password" placeholder="confirm password" />
+          <button id="btn-signup" type="button" class="primary acct-submit">Create account</button>
+          <div class="hint">You’ll get a one-time recovery code after signup. Save it.</div>
+        </div>
+        <div id="acct-pane-recover" class="acct-pane hidden">
+          <label for="acct-recovery">Recovery code</label>
+          <input id="acct-recovery" maxlength="32" placeholder="XXXX-XXXX-XXXX" />
+          <label for="acct-new-pass">New password</label>
+          <input id="acct-new-pass" type="password" maxlength="72" autocomplete="new-password" placeholder="new password" />
+          <label for="acct-new-pass2">Confirm new password</label>
+          <input id="acct-new-pass2" type="password" maxlength="72" autocomplete="new-password" placeholder="confirm new password" />
+          <button id="btn-recover" type="button" class="primary acct-submit">Reset password</button>
+        </div>
+      </div>
+      <div id="acct-logged-in" class="hidden">
+        <div class="hint">Signed in as <b id="acct-name"></b>. Your name/colour and local best times stay on this device.</div>
+        <button id="btn-logout" type="button">Log out</button>
+      </div>
+      <div id="acct-msg" class="hint"></div>
+      <div id="acct-recovery-box" class="acct-recovery hidden">
+        <div class="acct-recovery-title">Recovery code (save this now)</div>
+        <div id="acct-recovery-code" class="acct-recovery-code"></div>
+        <div class="hint">Shown only once. Keep it private. You’ll need it if you forget your password.</div>
+        <button id="btn-copy-recovery" type="button">Copy recovery code</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="settings-modal" class="overlay hidden">
+    <div class="panel small account-panel">
+      <div class="acct-head"><h2>Settings</h2><button id="settings-close" type="button" class="mini">Close</button></div>
+      <label class="chk"><input type="checkbox" id="set-reduce" /> Reduced motion (less shake/flashes/animations)</label>
+      <label for="set-music">Music volume</label>
+      <input id="set-music" type="range" min="0" max="100" value="70" />
+      <label for="set-sfx">Effects volume</label>
+      <input id="set-sfx" type="range" min="0" max="100" value="80" />
+      <label class="chk"><input type="checkbox" id="set-vibrate" checked /> Vibration (phones that support it)</label>
+      <div class="hint">Vibration is off under Reduced motion. Not supported on iPhone.</div>
+    </div>
+  </div>
+
   <!-- ───────── main menu / dungeon browser ───────── -->
   <div id="menu" class="overlay">
     <div class="menu-wrap">
@@ -128,6 +192,8 @@
           <button id="btn-solo">Solo play</button>
         </div>
         <button id="btn-fs" class="only-touch">Fullscreen</button>
+        <button id="btn-account" type="button">Account (optional)</button>
+        <button id="btn-settings" type="button">Settings</button>
         <div id="net-status" class="net">Connecting…</div>
         <p class="keys"><b>W A S D</b> move &nbsp; <b>Mouse</b> look &nbsp; <b>E</b> interact &nbsp; <b>Ctrl+Enter</b> run code</p>
       </section>
@@ -152,6 +218,9 @@
       <input id="in-floors" type="range" min="5" max="10" value="7" />
       <div class="hint">More floors = a longer race. Difficulty rises with depth; every dungeon is generated fresh.</div>
       <label class="chk"><input type="checkbox" id="in-bonus" checked /> Bonus basketball rounds between floors</label>
+      <label for="in-close">End race after first finisher: <b id="close-val">60</b>s</label>
+      <input id="in-close" type="range" min="15" max="180" value="60" />
+      <div class="hint">The server starts this timer when the first player finishes. Unfinished players are ranked by progress.</div>
       <label>Puzzles</label>
       <div id="mode-seg" class="seg"><button data-mode="unique" class="on" type="button">Unique per player</button><button data-mode="shared" type="button">Same for everyone</button></div>
       <div class="hint" id="mode-hint">Every player gets their own puzzles (same difficulty). Nobody can copy answers.</div>
@@ -168,6 +237,10 @@
     </div>
     <div class="lp-body">
       <div class="lp-learn"><button id="btn-library">Library (learn Python)</button><button id="btn-rules">Rules</button></div>
+      <div class="host-ctrls" id="host-ctrls">
+        <label class="chk"><input type="checkbox" id="host-lock" /> Lock room</label>
+        <label class="chk"><input type="checkbox" id="host-hints" checked /> Hints enabled (casual)</label>
+      </div>
       <h3>Adventurers <span id="lp-count"></span></h3>
       <div id="lp-players"></div>
       <h3>Chat</h3>
@@ -189,7 +262,11 @@
       <div class="logo sm" id="res-title">FINISHED</div>
       <p class="tag" id="res-sub"></p>
       <div id="res-rows"></div>
-      <div class="menu"><button id="btn-res-leave" class="primary">Back to dungeons</button></div>
+      <div class="menu">
+        <button id="btn-rematch" class="primary hidden">Rematch</button>
+        <button id="btn-res-leave">Back to dungeons</button>
+      </div>
+      <div class="hint" id="res-hint"></div>
     </div>
   </div>
 

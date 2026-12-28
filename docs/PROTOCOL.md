@@ -10,15 +10,18 @@ The first message must be `hello`; anything before it is ignored.
 | type | fields | notes |
 |---|---|---|
 | `hello` | `name` (max 16 chars), `color` (`#rrggbb`), `token` (16-64 chars `A-Za-z0-9_-`) | Registers/updates the profile and **identifies you by token**. A known token re-attaches you to your previous seat (see Persistence). Reply: `hello_ok`, then `rooms` or the resume messages. Re-send after changing name/colour (only while not in a room) |
-| `create` | `name` (3-24 chars), `floors` (5-10), `mode` (`unique` default, or `shared`), `bonus` (default `true`: basketball rounds between floors) | Creates a dungeon and joins it as host. Errors: short name, bad floors, duplicate name (case-insensitive), already in a room |
-| `join` | `roomId`, `code` | Code compared case-insensitively. Errors: unknown room, not `waiting`, full (10), wrong code (`wrongCode: true`) |
+| `create` | `name` (3-24 chars), `floors` (5-10), `mode` (`unique` default, or `shared`), `bonus` (default `true`: basketball rounds between floors), `finishCloseSec` (10-300, default 60) | Creates a dungeon and joins it as host. Errors: short name, bad floors, duplicate name (case-insensitive), already in a room |
+| `join` | `roomId?`, `code` | Join by room id+code or by code alone. Code compared case-insensitively. Errors include: in-room, not found, wrong code, kicked, started, locked, full |
 | `leave` | | Leaves the current room. Reply: `left`, then `rooms` |
 | `start` | | Host only, room must be `waiting`. Starts the 10 s countdown |
 | `cancel` | | Host only, during countdown |
+| `room_settings` | `locked?`, `hintsEnabled?`, `finishCloseSec?` | Host only, waiting room. Toggles lock/hints (casual UI control, not cheat-proof) and finish window seconds |
+| `kick` | `id` | Host only, waiting/countdown. Removes player and blocks their token from rejoining that room |
+| `rematch` | | Host only, after race finished. Creates a new round/seed and returns connected players to waiting room |
 | `move` | `x`, `z`, `yaw`, `moving` | Waiting room only. Clamped to the hall (x +-13, z +-10). Relayed at 10 Hz |
 | `chat` | `text` (max 120) | Max one per 400 ms. `<` `>` and control characters are stripped |
-| `progress` | `level` (0-based floor), `bugs` (0-40) | During a run. `level` may stay or increase by exactly 1; decreases are ignored |
-| `finished` | | Valid only when the player's reported level is the last floor. Records the finish time |
+| `progress` | `level` (0-based floor), `bugs` (0-40), `roundId?` | During a run. `roundId` is ignored if stale. `level` may stay or increase by exactly 1; decreases are ignored |
+| `finished` | `roundId?` | Valid only when the player's reported level is the last floor. Server records finish once, starts finish window on first finisher, ignores stale/duplicate/late finishes |
 
 ## Server to client
 
@@ -26,21 +29,25 @@ The first message must be `hello`; anything before it is ignored.
 |---|---|---|
 | `hello_ok` | `id`, `token`, `resumed`, `limits {minFloors,maxFloors,maxPlayers}` | your player id (stable across reconnects) and token; `resumed: true` means you still hold a seat in a dungeon |
 | `rooms` | `rooms[]` | live dungeon list for clients **not** in a room (sent on every change). Never contains the code |
-| `error` | `message`, `wrongCode?` | request refused |
-| `joined` | `you`, `resumed?`, `room {id,name,code,floors,hostId,state,seed,mode}`, `players[]` | you entered a room (create/join) or were put back in it (`resumed: true`). `players[]` = `{id,name,color,x,z,yaw,away}`. `seed` + `mode` let every client generate the dungeon locally |
+| `error` | `message`, `code?`, `wrongCode?` | request refused (`code` examples: `in_room`, `not_found`, `wrong_code`, `locked`, `full`, `started`, `kicked`, `host`) |
+| `joined` | `you`, `resumed?`, `room`, `players[]` | entered/rejoined waiting room. Room includes `roundId`, `locked`, `hintsEnabled`, `finishCloseSec`, `finishAt` |
 | `player_join` | `player` | someone entered your room |
 | `player_leave` | `id` | someone left (waiting/countdown) |
 | `host` | `hostId` | host changed |
 | `pos` | `p: [[id,x,z,yaw,moving], ...]` | batched positions of players that moved |
 | `chat` | `id,name,color,text` | chat line |
+| `room_settings` | `room` | host changed lock/hints/finish window settings |
 | `countdown` | `n` | 10, 9, ... 1 (one per second) |
 | `countdown_cancel` | | host cancelled or host left |
-| `begin` | `floors`, `startedAt` (server ms), `board[]` | the run starts now |
-| `board` | `board[]`, `floors`, `over?` | leaderboard update; `over: true` on the final one |
-| `finish` | `id,name,rank,time` | a player finished (`time` in ms since `startedAt`) |
+| `begin` | `floors`, `startedAt` (server ms), `board[]`, `room` | run starts now; room carries active `roundId` |
+| `board` | `board[]`, `floors`, `roundId`, `finishAt`, `over?`, `reason?` | leaderboard update; `over: true` on final board (`reason`: `done`/`timeout`) |
+| `finish` | `id,name,rank,time,roundId` | a player finished (`time` ms since `startedAt`) |
+| `finish_window` | `roundId, finishAt, sec` | first finisher started the server close timer |
+| `rematch` | `you, room, players[]` | host started a new round (new seed/roundId); return to waiting room |
+| `kicked` | `roomId, message` | you were removed by host (token blocked for that room) |
 | `left` | | you are out of the room |
 | `player_away` / `player_back` | `id` | a waiting-room player lost / regained their connection (seat held) |
-| `resume_run` | `you`, `room`, `floors`, `startedAt`, `elapsed`, `board[]`, `entry` | sent instead of `joined` when you reconnect during a race. `entry` is your board row (`level`, `bugs`, `finished`) |
+| `resume_run` | `you`, `room`, `floors`, `startedAt`, `elapsed`, `board[]`, `entry` | sent instead of `joined` when you reconnect during a race. `entry` is your board row (`level`, `bugs`, `finished`, `dnf?`) |
 
 ### Objects
 Room list item: `{ id, name, host, floors, count, max, state, players: [{name,color}] }`
