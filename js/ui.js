@@ -36,6 +36,7 @@ let unread = 0;
 let currentRoom = null;
 let youId = null;
 let pendingInvite = null;
+let autoJoin = false; // true only when the invite link was opened by someone who already has a name
 const cleanCode = (v) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 
 export const ui = {
@@ -81,7 +82,7 @@ export const ui = {
         ? 'Every player gets their own puzzles (same difficulty). Nobody can copy answers.'
         : 'Everyone gets exactly the same puzzles. Pure speed race.';
     }));
-    const doCreate = () => cb.create($('in-dname').value.trim(), Number($('in-floors').value), puzzleMode, $('in-bonus').checked, Number($('in-close').value));
+    const doCreate = () => cb.create($('in-dname').value.trim(), Number($('in-floors').value), puzzleMode, $('in-bonus').checked, Number($('in-close').value), $('in-class').checked);
     $('btn-library').addEventListener('click', () => cb.library && cb.library());
     $('btn-rules').addEventListener('click', () => cb.rules && cb.rules());
     $('btn-create-go').addEventListener('click', doCreate);
@@ -94,6 +95,7 @@ export const ui = {
       cb.join(selectedId, code);
     };
     $('btn-join').addEventListener('click', doJoin);
+    nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter' && pendingInvite && online && profile.name) doJoin(); });
     $('in-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') doJoin(); });
     $('in-code').addEventListener('input', () => { $('in-code').value = $('in-code').value.toUpperCase(); $('join-err').textContent = ''; });
 
@@ -118,7 +120,7 @@ export const ui = {
         }
       } catch (e) { /* user cancelled share */ }
       try {
-        await navigator.clipboard?.writeText(link);
+        await navigator.clipboard.writeText(link); // no clipboard on plain http: throws, so the fallback runs
       } catch {
         const ta = document.createElement('textarea'); ta.value = link; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch {} ta.remove();
       }
@@ -146,7 +148,6 @@ export const ui = {
   refreshButtons() {
     $('btn-create').disabled = !online || !profile.name;
     $('btn-join').disabled = !online || !profile.name;
-    if (pendingInvite && online && profile.name && !currentRoom) this.tryInvite();
   },
 
   setOnline(on) {
@@ -155,20 +156,22 @@ export const ui = {
     el.className = 'net ' + (on ? 'on' : 'off');
     el.textContent = on ? 'Connected to server' : 'Offline: run "node server.js" (retrying...)';
     this.refreshButtons();
-    if (on) this.tryInvite();
   },
+  clearInvite() { pendingInvite = null; },
 
   setInvite(code) {
     pendingInvite = cleanCode(code);
+    autoJoin = !!profile.name;
     if (!pendingInvite) return;
     $('in-code').value = pendingInvite;
     $('join-box').classList.remove('hidden');
     $('join-title').innerHTML = `Join with invite code <b>${esc(pendingInvite)}</b>`;
-    $('join-err').textContent = online ? '' : 'Connecting to server...';
+    $('join-err').textContent = profile.name ? 'Connecting to server...' : 'Type your name, then press Enter to join.';
   },
+  // Called once the server has accepted our hello. Only a player whose name is already saved joins by itself;
+  // a new visitor finishes typing and presses Enter (joining on the first keystroke would name them "Coder").
   tryInvite() {
-    if (!pendingInvite || !online || currentRoom) return;
-    if (!profile.name) { $('join-err').textContent = 'Enter your name, then press Enter to join.'; return; }
+    if (!autoJoin || !pendingInvite || !online || currentRoom || !profile.name) return;
     const code = pendingInvite;
     const r = rooms.find((x) => x.code === code);
     if (r) this.selectRoom(r.id, true);
@@ -237,7 +240,7 @@ export const ui = {
     currentRoom = room; youId = you;
     $('lobby-panel').classList.remove('hidden');
     $('lp-name').textContent = room.name;
-    $('lp-sub').textContent = `${room.floors} floors ${room.mode === 'shared' ? '? same puzzles' : '? unique puzzles'}`;
+    $('lp-sub').textContent = `${room.floors} floors ${room.mode === 'shared' ? '· same puzzles' : '· unique puzzles'}`;
     $('lp-code').textContent = room.code;
     $('chat-log').innerHTML = '';
     unread = 0; $('lp-unread').classList.add('hidden'); $('lobby-panel').classList.remove('open');
@@ -261,13 +264,13 @@ export const ui = {
     currentRoom = room; if (!room) return;
     $('host-lock').checked = !!room.locked;
     $('host-hints').checked = room.hintsEnabled !== false;
-    $('lp-sub').textContent = `${room.floors} floors ${room.mode === 'shared' ? '? same puzzles' : '? unique puzzles'}${room.locked ? ' ? locked' : ''}`;
+    $('lp-sub').textContent = `${room.floors} floors ${room.mode === 'shared' ? '· same puzzles' : '· unique puzzles'}${room.locked ? ' · locked' : ''}`;
   },
   updateRoom(room) {
     currentRoom = room; if (!room) return;
     $('host-lock').checked = !!room.locked;
     $('host-hints').checked = room.hintsEnabled !== false;
-    $('lp-sub').textContent = `${room.floors} floors ${room.mode === 'shared' ? '? same puzzles' : '? unique puzzles'}${room.locked ? ' ? locked' : ''}`;
+    $('lp-sub').textContent = `${room.floors} floors ${room.mode === 'shared' ? '· same puzzles' : '· unique puzzles'}${room.locked ? ' · locked' : ''}`;
   },
 
   renderPlayers(players, hostId, you) {
@@ -279,11 +282,13 @@ export const ui = {
     $('lp-players').querySelectorAll('[data-kick]').forEach((b) => b.addEventListener('click', (e) => {
       e.preventDefault(); e.stopPropagation();
       const id = Number(b.dataset.kick); const name = b.dataset.name || 'this player';
-      if (confirm(`Kick ${name} from this dungeon? They can?t rejoin this room.`)) cb.kick && cb.kick(id);
+      if (confirm(`Kick ${name} from this dungeon? They can't rejoin this room.`)) cb.kick && cb.kick(id);
     }));
     $('btn-play').classList.toggle('hidden', !host);
     $('host-ctrls').classList.toggle('hidden', !host);
-    $('lp-hint').textContent = host
+    $('lp-hint').textContent = host && currentRoom?.classroom
+      ? 'You are the teacher: share the invite link, then press Play. You watch while students race.'
+      : host
       ? 'You are the host: lock/kick if needed, then press Play.'
       : 'Waiting for the host to start. Click the room to walk around; Esc frees the mouse; Enter to chat.';
   },
@@ -324,7 +329,7 @@ export const ui = {
     }
     const note = $('board-note');
     if (note) {
-      if (opts.finishAt && opts.finishAt > Date.now()) { const s = Math.max(0, Math.ceil((opts.finishAt - Date.now())/1000)); note.textContent = `First finisher in ? race ends in ${s}s`; note.classList.remove('hidden'); }
+      if (opts.finishAt && opts.finishAt > Date.now()) { const s = Math.max(0, Math.ceil((opts.finishAt - Date.now())/1000)); note.textContent = `First finisher in · race ends in ${s}s`; note.classList.remove('hidden'); }
       else note.classList.add('hidden');
     }
     const rowsEl = $('bd-rows');

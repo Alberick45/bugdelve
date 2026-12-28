@@ -721,4 +721,16 @@ input:focus { border-color: var(--bronze-hi); }
 #crosshair { width: 4px; height: 4px; margin: -2px; box-shadow: 0 0 0 1px rgba(0,0,0,0.6), 0 0 6px rgba(255,230,180,0.8); }
 
 #btn-fs { margin-top: 8px; }
+.panel.form { max-height: calc(100dvh - 24px); overflow-y: auto; }
+
+/* teacher's dashboard */
+#teacher { z-index: 37; }
+.tc-cols { display: grid; grid-template-columns: 2fr 3fr; gap: 18px; text-align: left; }
+.tc-cols h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--dim); }
+.tc-table { max-height: 46vh; overflow: auto; }
+.tc-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.tc-table th { text-align: left; color: var(--dim); font-weight: 600; font-size: 12px; }
+.tc-table th, .tc-table td { padding: 6px 8px; border-bottom: 1px solid rgba(217,178,106,0.18); vertical-align: top; }
+.tc-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; margin-top: 16px; }
+body.compact .tc-cols { grid-template-columns: 1fr; }
 @media (prefers-reduced-motion: reduce) { .scard:hover { transform: none; } }

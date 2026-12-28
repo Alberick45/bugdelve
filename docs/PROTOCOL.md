@@ -49,6 +49,11 @@ The first message must be `hello`; anything before it is ignored.
 | `player_away` / `player_back` | `id` | a waiting-room player lost / regained their connection (seat held) |
 | `resume_run` | `you`, `room`, `floors`, `startedAt`, `elapsed`, `board[]`, `entry` | sent instead of `joined` when you reconnect during a race. `entry` is your board row (`level`, `bugs`, `finished`, `dnf?`) |
 
+### Classroom rooms
+`create` accepts `classroom: true` (up to 40 students plus the host, who is not on the board; no finish window).
+Students send `stat { roundId, items: [{ tag, ok } | { tag, hint: true }] }`; only the host receives
+`class_report { roundId, report: [{ id, name, topics }] }`. The host ends a race with `end_race`.
+
 ### Objects
 Room list item: `{ id, name, host, floors, count, max, state, players: [{name,color}] }`
 with `state` one of `waiting`, `countdown`, `playing`.

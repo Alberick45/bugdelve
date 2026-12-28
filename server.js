@@ -16,6 +16,7 @@ const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.argv[2]) || config.port;
 
 const MAX_PLAYERS = 10;
+const MAX_CLASS = 41; // classroom rooms: a teacher (who watches) plus 40 students
 const MIN_FLOORS = 5;
 const MAX_FLOORS = 10;
 const COUNTDOWN = 10;
@@ -229,11 +230,25 @@ function makeCode() {
 }
 
 const hostOf = (room) => room.players.get(room.hostId);
+const maxOf = (r) => (r.classroom ? MAX_CLASS : MAX_PLAYERS);
+const isTeacher = (r, p) => !!r.classroom && r.hostId === p.id;
+
+/** Send the teacher the per-topic results (batched: a whole class reports at once). */
+function sendReport(room, now = false) {
+  if (!room.classroom) return;
+  const flush = () => {
+    room.reportTimer = null;
+    const teacher = hostOf(room);
+    if (teacher) send(teacher, { type: 'class_report', roundId: room.roundId, report: [...room.stats.values()] });
+  };
+  if (now) { clearTimeout(room.reportTimer); flush(); } else room.reportTimer ||= setTimeout(flush, 1000);
+}
+
 const roomPublic = (r) => ({
-  id: r.id, name: r.name, host: hostOf(r)?.name ?? '?', floors: r.floors, mode: r.mode, count: r.players.size, max: MAX_PLAYERS,
+  id: r.id, name: r.name, host: hostOf(r)?.name ?? '?', floors: r.floors, mode: r.mode, count: r.players.size, max: maxOf(r), classroom: !!r.classroom,
   state: r.state, locked: !!r.locked, players: [...r.players.values()].slice(0, 8).map((p) => ({ name: p.name, color: p.color })),
 });
-const roomInfo = (r) => ({ id: r.id, name: r.name, code: r.code, floors: r.floors, hostId: r.hostId, state: r.state, seed: r.seed, mode: r.mode, bonus: r.bonus, roundId: r.roundId, locked: !!r.locked, hintsEnabled: r.hintsEnabled !== false, finishCloseSec: r.finishCloseSec ?? FINISH_WINDOW_SEC, finishAt: r.finishAt || 0 });
+const roomInfo = (r) => ({ id: r.id, name: r.name, code: r.code, floors: r.floors, hostId: r.hostId, state: r.state, seed: r.seed, mode: r.mode, bonus: r.bonus, roundId: r.roundId, locked: !!r.locked, hintsEnabled: r.hintsEnabled !== false, finishCloseSec: r.finishCloseSec ?? FINISH_WINDOW_SEC, finishAt: r.finishAt || 0, classroom: !!r.classroom });
 const playerInfo = (p) => ({ id: p.id, name: p.name, color: p.color, x: p.x, z: p.z, yaw: p.yaw, away: !p.ws });
 
 let roomsDirty = false;
@@ -298,6 +313,7 @@ function detach(p) {
     } else {
       sendRoom(room, { type: 'player_leave', id: p.id });
       if (room.hostId === p.id) {
+        room.classroom = false; // the teacher left for good: a student must not inherit a watch-only role
         room.hostId = [...room.players.values()].find((q) => q.ws)?.id ?? room.players.keys().next().value;
         sendRoom(room, { type: 'host', hostId: room.hostId });
         if (room.state === 'countdown') cancelCountdown(room);
@@ -317,7 +333,7 @@ function goAway(p) {
     sendBoard(room);
   } else {
     sendRoom(room, { type: 'player_away', id: p.id });
-    if (room.hostId === p.id) {
+    if (room.hostId === p.id && !room.classroom) {
       clearTimeout(room.hostTimer);
       room.hostTimer = setTimeout(() => { if (!p.ws && room.hostId === p.id) transferHost(room); }, HOST_GRACE);
     }
@@ -348,7 +364,9 @@ function beginRun(room) {
   room.finishAt = 0;
   room.roundId = newRoundId();
   room.board = new Map();
+  room.stats = new Map();
   room.players.forEach((p) => {
+    if (isTeacher(room, p)) return; // the teacher watches, they do not race
     room.board.set(p.id, { id: p.id, name: p.name, color: p.color, level: 0, bugs: 0, finished: false, finishTime: 0, connected: !!p.ws, gone: false, at: room.startedAt });
     if (!p.ws) { clearTimeout(p.graceTimer); p.graceTimer = setTimeout(() => expire(p), PLAY_GRACE); }
   });
@@ -364,6 +382,7 @@ function finalizeRun(room, reason = 'done') {
   room.board.forEach((e) => { if (!e.finished) { e.finished = true; e.finishTime = Date.now() - room.startedAt; e.dnf = true; } });
   room.state = 'finished';
   sendBoard(room, { over: true, reason });
+  sendReport(room, true);
   // keep connected players seated for rematch; disconnected players keep normal grace.
   room.players.forEach((p) => { clearTimeout(p.graceTimer); if (!p.ws) p.graceTimer = setTimeout(() => expire(p), LOBBY_GRACE); });
   clearTimeout(room.cleanupTimer);
@@ -373,12 +392,12 @@ function finalizeRun(room, reason = 'done') {
     room.players.clear();
     rooms.delete(room.id);
     broadcastRooms();
-  }, 10 * 60 * 1000);
+  }, (room.classroom ? 60 : 10) * 60 * 1000); // a teacher may sit and discuss the results
   broadcastRooms();
 }
 
 function startFinishWindow(room) {
-  if (room.finishAt || room.state !== 'playing') return;
+  if (room.classroom || room.finishAt || room.state !== 'playing') return; // in class the teacher ends the race
   const sec = Math.max(10, Math.min(300, Number(room.finishCloseSec) || FINISH_WINDOW_SEC));
   room.finishCloseSec = sec;
   room.finishAt = Date.now() + sec * 1000;
@@ -403,6 +422,7 @@ function resume(p) {
     if (e) e.connected = true;
     send(p, { type: 'resume_run', you: p.id, room: roomInfo(room), floors: room.floors, startedAt: room.startedAt, elapsed: Date.now() - room.startedAt, board: boardOf(room), entry: e });
     sendBoard(room);
+    if (isTeacher(room, p)) sendReport(room, true);
   } else {
     clearTimeout(room.hostTimer);
     send(p, { type: 'joined', you: p.id, resumed: true, room: roomInfo(room), players: [...room.players.values()].map(playerInfo) });
@@ -446,7 +466,7 @@ const handlers = {
     const mode = m.mode === 'shared' ? 'shared' : 'unique';
     const bonus = m.bonus !== false; // bonus (basketball) rounds between floors, on by default
     const finishCloseSec = Math.max(10, Math.min(300, Math.floor(Number(m.finishCloseSec) || FINISH_WINDOW_SEC)));
-    const room = { id: 'r' + nextId++, name, code: makeCode(), floors, mode, bonus, seed: 1 + Math.floor(Math.random() * 2147483000), hostId: p.id, state: 'waiting', players: new Map(), board: new Map(), startedAt: 0, timer: null, hostTimer: null, finishTimer: null, cd: 0, roundId: newRoundId(), locked: false, hintsEnabled: true, finishCloseSec, finishAt: 0, kicked: new Set() };
+    const room = { id: 'r' + nextId++, name, code: makeCode(), floors, mode, bonus, seed: 1 + Math.floor(Math.random() * 2147483000), hostId: p.id, state: 'waiting', players: new Map(), board: new Map(), startedAt: 0, timer: null, hostTimer: null, finishTimer: null, cd: 0, roundId: newRoundId(), locked: false, hintsEnabled: true, finishCloseSec, finishAt: 0, kicked: new Set(), classroom: m.classroom === true, stats: new Map(), reportTimer: null };
     rooms.set(room.id, room);
     enter(p, room);
     broadcastRooms();
@@ -463,7 +483,7 @@ const handlers = {
     if (room.kicked && room.kicked.has(p.token)) return send(p, { type: 'error', code: 'kicked', message: 'You were removed from this dungeon by the host.' });
     if (room.state !== 'waiting') return send(p, { type: 'error', code: 'started', message: 'That dungeon has already started.' });
     if (room.locked) return send(p, { type: 'error', code: 'locked', message: 'That dungeon is locked by the host.' });
-    if (room.players.size >= MAX_PLAYERS) return send(p, { type: 'error', code: 'full', message: 'That dungeon is full.' });
+    if (room.players.size >= maxOf(room)) return send(p, { type: 'error', code: 'full', message: 'That dungeon is full.' });
     if (code !== room.code) return send(p, { type: 'error', code: 'wrong_code', wrongCode: true, message: 'Wrong code.' });
     enter(p, room);
     broadcastRooms();
@@ -475,6 +495,7 @@ const handlers = {
     const room = p.room;
     const err = requireHost(p, room, ['waiting']);
     if (err) return send(p, { type: 'error', code: 'host', message: err });
+    if (room.classroom && room.players.size < 2) return send(p, { type: 'error', code: 'host', message: 'Wait for at least one student to join.' });
     room.state = 'countdown';
     room.cd = COUNTDOWN;
     sendRoom(room, { type: 'countdown', n: room.cd });
@@ -560,6 +581,30 @@ const handlers = {
     p.lastChat = now;
     const text = clean(m.text, 120);
     if (text) sendRoom(p.room, { type: 'chat', id: p.id, name: p.name, color: p.color, text });
+  },
+
+  // classroom only: a student reports how an attempt at a topic went, for the teacher's table
+  stat(p, m) {
+    const room = p.room;
+    if (!room || !room.classroom || room.state !== 'playing' || !room.board.has(p.id)) return;
+    if (m.roundId && m.roundId !== room.roundId) return;
+    let s = room.stats.get(p.id);
+    if (!s) room.stats.set(p.id, (s = { id: p.id, name: p.name, topics: {} }));
+    for (const it of Array.isArray(m.items) ? m.items.slice(0, 8) : []) {
+      const tag = clean(it?.tag, 40);
+      if (!tag || tag === '__proto__' || (!Object.hasOwn(s.topics, tag) && Object.keys(s.topics).length >= 60)) continue;
+      const t = Object.hasOwn(s.topics, tag) ? s.topics[tag] : (s.topics[tag] = { tries: 0, fails: 0, hints: 0, solved: 0 });
+      if (it.hint === true) t.hints++;
+      else { t.tries++; if (it.ok === true) t.solved++; else t.fails++; }
+    }
+    sendReport(room);
+  },
+
+  end_race(p) {
+    const room = p.room;
+    const err = requireHost(p, room, ['playing']);
+    if (err) return send(p, { type: 'error', code: 'host', message: err });
+    if (room.classroom) finalizeRun(room, 'teacher');
   },
 
   progress(p, m) {
@@ -657,7 +702,7 @@ if (hasDb()) initDb();
 server.listen(port, '0.0.0.0', () => {
   console.log(`Bugdelve running at http://localhost:${port}`);
   if (hasDb()) console.log('Accounts: Neon Postgres configured (run: node tools/migrate.mjs)');
-  else console.log('Accounts: disabled (no DATABASE_URL) ? guest play works');
+  else console.log('Accounts: disabled (no DATABASE_URL): guest play works');
   for (const list of Object.values(os.networkInterfaces()))
     for (const i of list || []) if (i.family === 'IPv4' && !i.internal) console.log(`  friends on your network: http://${i.address}:${port}`);
 });

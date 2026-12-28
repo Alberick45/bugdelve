@@ -78,7 +78,7 @@ Add a builder in `js/monsters.js` (return `{ group, eyes, update(t, dt) }`, face
 # The puzzle bank and dungeon generator (what players actually get)
 
 Every run is **generated**: `buildDungeon({ seed, floors })` in `js/gen.js` assembles N floors from the *puzzle bank*
-(`js/bank0.js` to `bank3.js`), so no two dungeons are alike. The hand-written floors above remain in the pool
+(`js/bank0.js` to `bank4.js`), so no two dungeons are alike. The hand-written floors above remain in the pool
 (about a 1 in 4 chance per floor after the first, adapted to the new theme/layout).
 
 ## What varies

@@ -4,9 +4,10 @@ import { BANK0 } from './bank0.js';
 import { BANK1 } from './bank1.js';
 import { BANK2 } from './bank2.js';
 import { BANK3 } from './bank3.js';
+import { BANK4 } from './bank4.js';
 import { LEVELS as CLASSIC } from './levels.js';
 
-export const BANK = [...BANK0, ...BANK1,...BANK2, ...BANK3];
+export const BANK = [...BANK0, ...BANK1,...BANK2, ...BANK3, ...BANK4];
 
 // ───────────── seeded random ─────────────
 export function hashSeed(...parts) {
@@ -87,10 +88,12 @@ function instantiate(entry, r, usedVariants) {
 }
 
 // Never picks above the floor's tier. When the tier runs short it reaches one tier DOWN (then repeats), not up.
-function pickEntries(r, tier, count, usedEntries, filter = () => true, onFloor = new Set()) {
+// `recent` (solo play) holds puzzles the player met in earlier runs: they go to the back of their tier's queue.
+function pickEntries(r, tier, count, usedEntries, filter = () => true, onFloor = new Set(), recent = new Set()) {
   const near = BANK.filter((e) => e.tier <= tier && e.tier >= tier - 1 && filter(e) && !onFloor.has(e.id));
-  const exact = r.shuffle(near.filter((e) => e.tier === tier));
-  const lower = r.shuffle(near.filter((e) => e.tier !== tier));
+  const unseenFirst = (list) => r.shuffle(list).sort((a, b) => recent.has(a.id) - recent.has(b.id));
+  const exact = unseenFirst(near.filter((e) => e.tier === tier));
+  const lower = unseenFirst(near.filter((e) => e.tier !== tier));
   const ordered = [...exact, ...lower];
   const fresh = ordered.filter((e) => !usedEntries.has(e.id));
   const stale = ordered.filter((e) => usedEntries.has(e.id));
@@ -138,11 +141,11 @@ function creature(r, def) {
 function genLevel(r, i, tier, used) {
   const bossBugs = tier === 0 ? 2 : tier === 1 ? 3 : tier <= 3 ? r.pick([3, 4]) : tier === 4 ? r.pick([4, 4, 5]) : r.pick([4, 5, 5]);
   const onFloor = new Set();
-  const bossEntries = pickEntries(r, tier, bossBugs, used.entries, (e) => e.boss, onFloor);
-  const minionEntries = pickEntries(r, tier, 2, used.entries, undefined, onFloor);
+  const bossEntries = pickEntries(r, tier, bossBugs, used.entries, (e) => e.boss, onFloor, used.recent);
+  const minionEntries = pickEntries(r, tier, 2, used.entries, undefined, onFloor, used.recent);
   // hidden-test "fog" beasts only appear once the player has met loops and strings
   const foggy = tier >= 2;
-  const third = (foggy && pickEntries(r, tier, 1, used.entries, (e) => e.fog, onFloor)[0]) || pickEntries(r, tier, 1, used.entries, undefined, onFloor)[0];
+  const third = (foggy && pickEntries(r, tier, 1, used.entries, (e) => e.fog, onFloor, used.recent)[0]) || pickEntries(r, tier, 1, used.entries, undefined, onFloor, used.recent)[0];
   const place = `${r.pick(PLACE_A)} ${r.pick(PLACE_B)}`;
   const id = i + 1;
 
@@ -170,7 +173,7 @@ function genLevel(r, i, tier, used) {
     code: bossInst.map((b) => b.code).join('\n\n'),
     fixed: bossInst.map((b) => b.fixed).join('\n\n'),
     tests: bossInst.flatMap((b, g) => b.tests.map((t) => ({ ...t, group: g, label: b.label }))),
-    headNames: bossInst.map((b) => b.label),
+    headNames: bossInst.map((b) => b.label), headTags: bossInst.map((b) => b.tag),
     hint: bossInst.map((b) => b.hint).join(' · '), tag: 'Boss',
   };
   boss.title = `Boss: ${boss.name}`;
@@ -186,7 +189,7 @@ function genLevel(r, i, tier, used) {
   return {
     id, name: place, subtitle: `Floor ${id} · ${topics}`, intro,
     theme: jitterTheme(r, r.pick(THEME_POOL)), texSeed: r.int(1, 99999),
-    layout, monsters: minions, boss, clues, generated: true,
+    layout, monsters: minions, boss, clues, generated: true, entryIds: [...onFloor],
   };
 }
 
@@ -206,9 +209,9 @@ function adaptClassic(r, src, i) {
  * Build `floors` levels. Difficulty rises with depth (tier 0 on floor 1, up to tier 5).
  * Same seed => same dungeon (so players of a "shared" dungeon see identical floors).
  */
-export function buildDungeon({ seed, floors }) {
+export function buildDungeon({ seed, floors, recent = [] }) {
   const r = makeRng(seed);
-  const used = { entries: new Set(), variants: new Set() };
+  const used = { entries: new Set(), variants: new Set(), recent: new Set(recent) };
   const classicUsed = new Set();
   const out = [];
   for (let i = 0; i < floors; i++) {
@@ -226,8 +229,8 @@ export function buildDungeon({ seed, floors }) {
  * Endless mode: floors are generated one at a time, forever. Difficulty ramps up slowly from the warm-up tier
  * (tier 5 from about floor 11).
  */
-export function endlessGenerator(seed) {
-  const used = { entries: new Set(), variants: new Set() };
+export function endlessGenerator(seed, recent = []) {
+  const used = { entries: new Set(), variants: new Set(), recent: new Set(recent) };
   return (i) => {
     const r = makeRng(hashSeed(seed, 'endless', i));
     const lvl = genLevel(r, i, Math.min(5, Math.ceil(i * 0.42)), used);

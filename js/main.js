@@ -16,6 +16,7 @@ import { Net } from './net.js';
 import { haptics } from './haptics.js';
 import * as acct from './account.js';
 import { Lobby } from './lobby.js';
+import { teacher } from './teacher.js';
 import { ui, profile, settings, fmtMs } from './ui.js';
 import { isTouch, touch, initTouch, initViewport } from './touch.js';
 
@@ -165,12 +166,20 @@ function toast(msg, cls = '') {
 }
 
 // ───────────── generated dungeons ─────────────
-function setDungeon(seed, floors) {
+function setDungeon(seed, floors, recent) {
   unloadDungeon();
   clearTextureCache();
   game.seed = seed;
   game.floors = floors;
-  game.levels = buildDungeon({ seed, floors });
+  game.levels = buildDungeon({ seed, floors, recent });
+}
+// Puzzles met in recent solo runs, newest last. Never used for multiplayer or the daily dungeon:
+// those must rebuild the same floors from the seed alone.
+const SEEN_KEY = 'bugdelve.seen';
+const loadSeen = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY)) || []; } catch { return []; } };
+function rememberPuzzles(ids = []) {
+  const seen = [...loadSeen().filter((id) => !ids.includes(id)), ...ids].slice(-45);
+  try { localStorage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch {}
 }
 const randomSeed = () => 1 + Math.floor(Math.random() * 2147483000);
 // In "unique" dungeons every player gets their own puzzles from the same difficulty curve.
@@ -215,6 +224,7 @@ function loadLevel(idx) {
   if (game.endless && !game.levels[idx]) game.levels[idx] = game.endless(idx);
   if (game.solo) { game.solo.floorHits = 0; game.solo.floorStart = performance.now(); }
   const level = game.levels[idx];
+  if (game.solo && game.solo.mode !== 'daily') rememberPuzzles(level.entryIds);
   game.levelIndex = idx;
   const th = level.theme;
   scene.background = new THREE.Color(th.fog);
@@ -410,13 +420,13 @@ function startSoloRun(mode) {
   if (mode === 'endless') {
     const seed = randomSeed();
     unloadDungeon(); clearTextureCache();
-    game.seed = seed; game.floors = 1e9; game.levels = []; game.endless = endlessGenerator(seed);
+    game.seed = seed; game.floors = 1e9; game.levels = []; game.endless = endlessGenerator(seed, loadSeen());
   } else if (mode === 'daily') {
     game.solo.floors = 7; game.solo.key = todayKey();
     setDungeon(hashSeed('daily', todayKey()), 7);
   } else {
     game.solo.floors = Number($('sq-floors').value);
-    setDungeon(randomSeed(), game.solo.floors);
+    setDungeon(randomSeed(), game.solo.floors, loadSeen());
   }
   startGame(0);
   updateSoloHud();
@@ -508,6 +518,7 @@ function endSolo(kind) {
 
 function goToMenu() {
   editor.open && editor.close();
+  teacher.hide();
   ui.hideResults(); ui.hideLobby(); ui.hideBoard();
   $('victory').classList.add('hidden');
   $('pause').classList.add('hidden');
@@ -582,6 +593,12 @@ function slayMonster(mo) {
   updateHud();
 }
 
+// classroom rooms only: tell the teacher which topics went well or badly
+function reportTopics(items) {
+  if (game.multi && game.room?.classroom && items.length) sendRel('stat', { items, roundId: game.room.roundId });
+}
+const topicOf = (mo) => (mo.isBoss ? 'Boss (several bugs)' : mo.def.tag || mo.def.title);
+
 function openEditor(mo) {
   if (game.mode !== 'play') return;
   const ls = game.ls, level = game.levels[game.levelIndex];
@@ -599,11 +616,16 @@ function openEditor(mo) {
     bossHeads: ls.heads,
     hintsEnabled,
     onChange: (c) => { ls.codes[mo.def.id] = c; saveRun(); },
-    onHintUsed: () => { if (!hintsEnabled) return; ls.hints++; game.run.hints++; },
+    onHintUsed: () => { if (!hintsEnabled) return; ls.hints++; game.run.hints++; reportTopics([{ tag: topicOf(mo), hint: true }]); },
     onResult: ({ allPass, groups, crashed }) => {
       if (game.ls !== ls) return;
       audio.play(crashed ? 'error' : allPass ? 'pass' : 'fail');
       if (!allPass) haptics.submitFail();
+      if (!ls.slain.has(mo.def.id)) {
+        const fixedNow = mo.isBoss ? [...groups].filter((g) => !ls.heads.has(g)) : [];
+        if (fixedNow.length) reportTopics(fixedNow.map((g) => ({ tag: mo.def.headTags?.[g] || mo.def.headNames[g], ok: true })));
+        else reportTopics([{ tag: topicOf(mo), ok: allPass }]);
+      }
       if (mo.isBoss) {
         for (const g of groups) {
           if (!ls.heads.has(g)) {
@@ -742,7 +764,21 @@ function applySettings(){
 }
 const reduceMotion = () => !!settings.reduceMotion;
 
+const isTeacher = (room, id) => !!room?.classroom && room.hostId === id;
+
+/** The classroom host watches the race on a dashboard instead of entering the dungeon. */
+function enterTeach(room, standings) {
+  game.room = room; game.multi = true; game.floors = room.floors;
+  if (lobby.active) lobby.exit();
+  ui.showMenu(false); ui.hideLobby(); ui.hideBoard(); ui.hideResults(); ui.setCountdown(null);
+  unloadDungeon();
+  setPlayUi(false);
+  game.mode = 'teach';
+  teacher.show(room, standings);
+}
+
 function enterLobby(room, players, youId) {
+  teacher.hide();
   game.youId = youId;
   game.room = room;
   game.multi = true;
@@ -782,10 +818,11 @@ net.on('close', () => {
 net.on('hello_ok', (m) => {
   if (m.token && m.token !== token) { token = m.token; try { localStorage.setItem(TOKEN_KEY, token); } catch {} }
   showReconnect(false);
-  if (!m.resumed && game.multi && game.room && game.mode !== 'results') {
+  if (!m.resumed && game.multi && game.room && game.mode !== 'results' && game.mode !== 'teach') {
     toast('Your dungeon is gone (the server restarted or the seat expired)');
     goToMenu();
   }
+  if (!m.resumed && !game.multi) ui.tryInvite(); // an invite link: join now that the server knows us
 });
 net.on('rooms', (m) => { if (game.mode === 'menu') ui.renderRooms(m.rooms); });
 net.on('error', (m) => {
@@ -797,7 +834,7 @@ net.on('error', (m) => {
 });
 net.on('joined', (m) => {
   enterLobby(m.room, m.players, m.you);
-  clearInviteParam(); pendingInviteCode = null;
+  clearInviteParam(); pendingInviteCode = null; ui.clearInvite();
   if (m.resumed) { toast('Welcome back! You are in your dungeon again.', 'good'); flushOutbox(); }
   else audio.play('join');
 });
@@ -809,6 +846,10 @@ net.on('resume_run', (m) => {
   game.mp.over = false;
   game.mp.finishAt = m.room.finishAt || 0;
   game.mp.startedAt = performance.now() - m.elapsed;
+  if (isTeacher(m.room, m.you)) {
+    if (game.mode === 'teach') { game.room = m.room; teacher.board(m.board, false); } else enterTeach(m.room, m.board);
+    return;
+  }
   if (['play', 'editor', 'transition', 'results'].includes(game.mode) && game.room && game.room.id === m.room.id) {
     // same page, only the socket dropped: local state is intact
     game.room = m.room;
@@ -890,7 +931,7 @@ net.on('countdown', (m) => {
 });
 net.on('countdown_cancel', () => { ui.setCountdown(null); ui.chat(null, null, 'Countdown cancelled.', true); });
 net.on('begin', (m) => {
-  if (game.mode !== 'lobby' && !(game.mode === 'results' && game.room && m.room && game.room.id === m.room.id)) return;
+  if (game.mode !== 'lobby' && !(['results', 'teach'].includes(game.mode) && game.room && m.room && game.room.id === m.room.id)) return;
   ui.setCountdown(null);
   audio.play('go');
   haptics.raceStart();
@@ -900,6 +941,7 @@ net.on('begin', (m) => {
   game.mp = { board: m.board, startedAt: performance.now(), finished: false, over: false, finishAt: 0 };
   clearRun();
   outbox.length = 0;
+  if (isTeacher(game.room, game.youId)) { enterTeach(game.room, m.board); return; }
   $('fade').classList.add('on');
   setTimeout(() => {
     if (!game.multi || !game.room) return;
@@ -912,7 +954,8 @@ net.on('board', (m) => {
   game.mp.board = m.board;
   if (m.over) game.mp.over = true;
   if (m.finishAt !== undefined) game.mp.finishAt = m.finishAt || 0;
-  if (game.mode === 'results') ui.showResults(m.board, m.floors, game.youId, !!m.over, { isHost: game.room && game.room.hostId === game.youId, reason: m.reason });
+  if (game.mode === 'teach') teacher.board(m.board, !!m.over);
+  else if (game.mode === 'results') ui.showResults(m.board, m.floors, game.youId, !!m.over, { isHost: game.room && game.room.hostId === game.youId, reason: m.reason });
   else if (game.multi && game.mode !== 'lobby') ui.showBoard(m.board, m.floors, game.youId, bugsInLevel, { finishAt: game.mp.finishAt });
 });
 net.on('finish', (m) => {
@@ -921,6 +964,7 @@ net.on('finish', (m) => {
   else toast(`${m.name} finished #${m.rank}`);
 });
 net.on('left', () => { if (game.mode !== 'menu') goToMenu(); });
+net.on('class_report', (m) => { if (game.mode === 'teach') teacher.report(m.report); });
 
 net.on('room_settings', (m) => {
   if (!game.room || (m.room && m.room.id !== game.room.id)) return;
@@ -954,7 +998,7 @@ net.on('rematch', (m) => {
 ui.init({
   profileChanged: () => { if (net.open && !game.room) sendHello(); },
   settingsChanged: () => applySettings(),
-  create: (name, floors, mode, bonus, finishCloseSec) => net.send('create', { name, floors, mode, bonus, finishCloseSec }),
+  create: (name, floors, mode, bonus, finishCloseSec, classroom) => net.send('create', { name, floors, mode, bonus, finishCloseSec, classroom }),
   library: () => learn.openLibrary(),
   rules: () => learn.openRules(),
   join: (roomId, code) => {
@@ -971,6 +1015,11 @@ ui.init({
   leave: () => askLeave(),
   leaveNow: () => { if (net.open) net.send('leave'); else goToMenu(); },
   chat: (text) => net.send('chat', { text }),
+});
+teacher.init({
+  end: () => net.send('end_race'),
+  rematch: () => net.send('rematch'),
+  leave: () => { if (!confirm('Close the classroom? The results on this screen will be gone.')) return; if (net.open) net.send('leave'); else goToMenu(); },
 });
 applySettings();
 ui.setOnline(false);

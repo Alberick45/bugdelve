@@ -113,6 +113,12 @@ results screen, which keeps updating until everyone has finished or left. **Back
 - Leaving mid-race marks you as "left" on the board; if everyone finished or left the run ends and the dungeon closes.
 - Floors cannot be skipped; progress is reported by each client (see Known limits in the README).
 
+## Classroom mode
+Tick **Classroom** when creating a dungeon. Up to 40 students can join, and the host is the teacher: they do not race.
+Their screen shows each student's progress and, per topic, failed tries, hints, solves and who may need help, with a
+**Download CSV** button. The race ends when everyone finishes or the teacher presses **End race**. Results live only in
+the server's memory and on the teacher's screen, so download the CSV before closing.
+
 ## The waiting-room library and rules
 The guild hall is also a study room. The **bookshelves** hold 28 clickable Python books (variables, strings, loops, slicing,
 dicts, default arguments, try/except, classes, generators, decorators, recursion...). Walk up to one (its title floats above

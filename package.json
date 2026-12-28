@@ -12,6 +12,7 @@
     "validate": "node tools/validate.mjs",
     "validate:variants": "node tools/validate-variants.mjs",
     "test:mp": "node tools/mp-test.mjs",
+    "test:class": "node tools/test-class.mjs",
     "build": "node --check server.js && node --check js/main.js && node --check js/ui.js && node --check js/account.js && node tools/validate.mjs && node tools/test-auth.mjs"
   },
   "dependencies": {

@@ -46,7 +46,14 @@ for (const e of gen.BANK) {
 const seen = new Set();
 for (const e of gen.BANK) for (const nm of e.names) { const k = `${nm}`; if (nm && seen.has(k)) fail(`function name "${nm}" is used by two entries`); if (nm) seen.add(k); }
 
-const DUNGEONS = Number(process.argv[2]) || 40;
+// bosses join several entries into one file, so class names must be unique across entries too
+const classOwner = new Map();
+for (const e of gen.BANK) for (const v of e.variants) for (const [, c] of v.fixed.matchAll(/^class (\w+)/gm)) {
+  if (classOwner.has(c) && classOwner.get(c) !== e.id) fail(`class name "${c}" is used by entries ${classOwner.get(c)} and ${e.id}`);
+  classOwner.set(c, e.id);
+}
+
+const DUNGEONS =Number(process.argv[2]) || 40;
 let monsters = 0;
 for (let s = 1; s <= DUNGEONS; s++) {
   const floors = 5 + (s % 6);

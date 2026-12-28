@@ -218,6 +218,8 @@
       <input id="in-floors" type="range" min="5" max="10" value="7" />
       <div class="hint">More floors = a longer race. Difficulty rises with depth; every dungeon is generated fresh.</div>
       <label class="chk"><input type="checkbox" id="in-bonus" checked /> Bonus basketball rounds between floors</label>
+      <label class="chk"><input type="checkbox" id="in-class" /> Classroom: I watch, students race (up to 40)</label>
+      <div class="hint">You see live progress and which topics they struggle with. The race ends when you end it, or when everyone finishes.</div>
       <label for="in-close">End race after first finisher: <b id="close-val">60</b>s</label>
       <input id="in-close" type="range" min="15" max="180" value="60" />
       <div class="hint">The server starts this timer when the first player finishes. Unfinished players are ranked by progress.</div>
@@ -267,6 +269,23 @@
         <button id="btn-res-leave">Back to dungeons</button>
       </div>
       <div class="hint" id="res-hint"></div>
+    </div>
+  </div>
+
+  <div id="teacher" class="overlay hidden">
+    <div class="panel solo-panel tc-panel">
+      <h2 id="tc-name"></h2>
+      <p class="tag" id="tc-sub"></p>
+      <div class="tc-cols">
+        <section><h3>Progress</h3><div id="tc-board" class="tc-table"></div></section>
+        <section><h3>What students find hard</h3><div id="tc-topics" class="tc-table"></div></section>
+      </div>
+      <div class="tc-actions">
+        <button id="tc-end" class="danger">End race</button>
+        <button id="tc-again" class="primary hidden">New race, same class</button>
+        <button id="tc-csv">Download CSV</button>
+        <button id="tc-leave" class="ghost">Close classroom</button>
+      </div>
     </div>
   </div>
 
